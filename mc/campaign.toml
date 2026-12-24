@@ -1,0 +1,19 @@
+# How Elodin's campaign runner runs stardust_sim/mc_sim.py. Run every campaign from the repo
+# root: the hook path below is relative to where you start `elodin monte-carlo run`.
+
+# workers = 8            # runs at once; leave unset to size from CPU cores
+timeout = "180s"         # one run is ~10 s; anything near this is stuck, not slow
+retries = 1              # one retry for a flaky start (e.g. a port race), not for a real crash
+continue_on_error = true # one bad run shouldn't stop the other 999
+
+# Each worker gets its own database port: worker k uses db_port + k * port_stride. 3240, not
+# Elodin's usual 2240, so a sim left open in the editor (on 2240) can't block the campaign.
+[resources]
+db_port = 3240
+port_stride = 40
+
+[retention]
+keep_run_db = "on-fail"  # the full flight database only for runs that failed (saves disk)
+
+[hooks]
+post_run = "mc/hooks/score.py"

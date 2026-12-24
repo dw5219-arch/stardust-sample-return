@@ -1,0 +1,24 @@
+# TRUTH cloud for the recovery exercise (stardust_sim/recovery.py): the revised weather (E-2 h balloon),
+# flown with its own seed (3), independent of mc/revised* (seed 2) that build the revised search area.
+# 1000 Latin-hypercube samples. Every z is a standard normal: dispersions.py
+# multiplies it by that input's sigma. profile_seed picks the wind/density height profiles.
+[monte_carlo]
+n_samples = 1000
+seed = 3
+method = "lhs"
+
+[monte_carlo.variables]
+case = { dist = "fixed", value = "revised" }
+profile_seed = { dist = "uniform", min = 0, max = 1000000000 }
+z_fpa = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cda_drogue = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cda_main = { dist = "normal", mean = 0.0, std = 1.0 }
+z_baro = { dist = "normal", mean = 0.0, std = 1.0 }
+z_g_trip = { dist = "normal", mean = 0.0, std = 1.0 }
+z_drogue_timer = { dist = "normal", mean = 0.0, std = 1.0 }
+z_main_timer = { dist = "normal", mean = 0.0, std = 1.0 }
+z_ca = { dist = "normal", mean = 0.0, std = 1.0 }
+z_pointing_x = { dist = "normal", mean = 0.0, std = 1.0 }
+z_pointing_y = { dist = "normal", mean = 0.0, std = 1.0 }
+z_tipoff_x = { dist = "normal", mean = 0.0, std = 1.0 }
+z_tipoff_y = { dist = "normal", mean = 0.0, std = 1.0 }

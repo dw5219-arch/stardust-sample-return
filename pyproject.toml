@@ -1,0 +1,10 @@
+[project]
+name = "stardust-sample-return"
+version = "0.1.0"
+description = "Elodin simulation of the Stardust sample return capsule's entry over Utah"
+requires-python = ">=3.13,<3.14"  # Elodin needs 3.13; 3.14's lazy annotations break its archetypes
+dependencies = [
+    "elodin>=0.23.0",  # the simulator (the API in this project was checked against 0.23.0)
+    "numpy>=2.5.5",    # ordinary array math outside the simulation
+    "polars>=2.2.0",   # Elodin returns a run's history as a polars table
+]

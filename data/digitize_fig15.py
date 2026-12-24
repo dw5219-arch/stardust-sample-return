@@ -1,15 +1,6 @@
-"""Digitize Fig. 15 (axial-force coefficient C_A vs. Mach, alpha = 5 deg) of the Stardust aero paper.
+"""digitize Fig. 15 (C_A vs Mach) of the aero paper, NTRS 20040105538
 
-Paper: Mitcheltree, Wilmoth, Cheatwood, Brauckmann, Greene, "Aerodynamics of Stardust Sample
-Return Capsule", NASA Langley / AIAA 1997, NTRS 20040105538. Fig. 15 is on page 10.
-
-    uv run --with pypdf --with pillow python data/digitize_fig15.py            # downloads the paper
-    uv run --with pypdf --with pillow python data/digitize_fig15.py paper.pdf  # or use a local copy
-
-Writes, next to this script:
-    fig15_ca_vs_mach.csv   every traced point of the "Database" line (mach, ca)
-    fig15_overlay.png      the figure with the traced points drawn on it, to check the trace by eye
-
+    uv run --with pypdf --with pillow python data/digitize_fig15.py [paper.pdf]
 """
 
 import io
@@ -36,7 +27,7 @@ def load_figure(pdf_path: Path) -> Image.Image:
 
 
 def groups(idx) -> list[float]:
-    """Centers of runs of consecutive indices."""
+    """centres of runs of consecutive indices"""
     out, cur = [], [idx[0]]
     for i in idx[1:]:
         if i == cur[-1] + 1:
@@ -49,7 +40,7 @@ def groups(idx) -> list[float]:
 
 
 def calibrate(dark: np.ndarray):
-    """Fit pixel -> value lines through the major tick marks on each axis."""
+    """pixel -> value fit through the axis ticks"""
     xa, yb = AXIS_COL, AXIS_ROW
     bottom = [c for c in groups(np.flatnonzero(dark[yb - 12 : yb - 2, :].sum(0) >= 5)) if c > 100]
     bottom = [c for c in bottom if min(abs(c - (105.5 + 73.75 * m)) for m in range(0, 11, 2)) < 6]
@@ -79,7 +70,7 @@ def runs(v):
 
 
 def trace(mask, scan, start, stop, seed, max_run=6, tol=5, max_gap=40):
-    """Follow the line. scan='col': for each column find the line's row; 'row': the reverse."""
+    """follow the line by column or by row"""
     step = 1 if stop > start else -1
     pts, gap = [], 0
     for k in range(start, stop, step):

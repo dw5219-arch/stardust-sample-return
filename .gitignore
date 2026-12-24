@@ -1,0 +1,4 @@
+out/
+mc/out/
+__pycache__/
+.venv/
