@@ -20,9 +20,9 @@ class Forecast:
 
 FORECASTS = [
     # GRAM-95 nominal winds, used for the separation go (ops p. 8). ASSUMPTION: ready by E-4.5 h
-    Forecast("pre_entry", "pre_entry_att", available_s=-4.5 * H, measured_s=None, replaced_by="revised"),
+    Forecast("pre_entry", "pre_entry_table2", available_s=-4.5 * H, measured_s=None, replaced_by="revised"),
     # balloon measured ~E-4 h (ops p. 9) or launched E-2 h (BET p. 2), labelled E-2 h
-    Forecast("revised", "revised_att", available_s=-2 * H, measured_s=(-4 * H, -2 * H)),
+    Forecast("revised", "revised_table2", available_s=-2 * H, measured_s=(-4 * H, -2 * H)),
 ]
 BY_NAME = {f.name: f for f in FORECASTS}
 

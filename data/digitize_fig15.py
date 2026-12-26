@@ -27,7 +27,7 @@ def load_figure(pdf_path: Path) -> Image.Image:
 
 
 def groups(idx) -> list[float]:
-    """centres of runs of consecutive indices"""
+    """centers of runs of consecutive indices"""
     out, cur = [], [idx[0]]
     for i in idx[1:]:
         if i == cur[-1] + 1:
@@ -127,10 +127,10 @@ def main() -> None:
 
     overlay = fig.convert("RGB")
     draw = ImageDraw.Draw(overlay)
-    for (x, y), colour in [(p, (255, 0, 0)) for p in a] + [((x, y), (0, 140, 255)) for y, x in b] + [
+    for (x, y), color in [(p, (255, 0, 0)) for p in a] + [((x, y), (0, 140, 255)) for y, x in b] + [
         (p, (0, 190, 0)) for p in c
     ]:
-        draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=colour)
+        draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=color)
     overlay.save(HERE / "fig15_overlay.png")
 
     m, ca = curve[:, 0], curve[:, 1]

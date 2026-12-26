@@ -37,7 +37,7 @@ OPS = {
 }
 OPS_AREA_REDUCTION = 0.64
 
-DEFAULT_CAMPAIGNS = {"pre_entry": "pre_entry_att", "revised": "revised_att"}
+DEFAULT_CAMPAIGNS = {"pre_entry": "pre_entry_table2", "revised": "revised_table2"}
 
 
 def load(name: str) -> tuple[pl.DataFrame, int]:
@@ -74,7 +74,7 @@ def counts(df: pl.DataFrame, n_planned: int) -> dict:
 
 
 def fit_ellipse(xy: np.ndarray, k: float = K99) -> dict:
-    """centre, covariance, k-sigma ellipse"""
+    """center, covariance, k-sigma ellipse"""
     mu = xy.mean(axis=0)
     cov = np.cov(xy, rowvar=False)  # divides by N - 1
     lam, vec = np.linalg.eigh(cov)  # ascending: lam[1] is the long direction
@@ -122,9 +122,9 @@ def wilson(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
     if n == 0:
         return float("nan"), float("nan")
     p = successes / n
-    centre = (p + z**2 / (2 * n)) / (1 + z**2 / n)
+    center = (p + z**2 / (2 * n)) / (1 + z**2 / n)
     half = z * np.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / (1 + z**2 / n)
-    return float(centre - half), float(centre + half)
+    return float(center - half), float(center + half)
 
 
 def track_bearing_deg() -> float:
@@ -193,7 +193,7 @@ def analyze(name: str, rng: np.random.Generator, bearing: float) -> dict | None:
     real = east_north_km(REAL_LAT_DEG, REAL_LON_DEG, TARGET_LAT_DEG, TARGET_LON_DEG)
     d_real = float(mahalanobis(np.array(real), fit)[0])
 
-    print(f"  centre {mu_e:+.2f} E {mu_n:+.2f} N, {miss:.2f} km at {np.degrees(np.arctan2(mu_e, mu_n)) % 360:.0f} deg")
+    print(f"  center {mu_e:+.2f} E {mu_n:+.2f} N, {miss:.2f} km at {np.degrees(np.arctan2(mu_e, mu_n)) % 360:.0f} deg")
     print(f"  99% ellipse {fit['major_km']:.1f} x {fit['minor_km']:.1f} km, {fit['area_km2']:.0f} km^2 "
           f"(bootstrap {boot['major_km'][0]:.1f}-{boot['major_km'][1]:.1f} x "
           f"{boot['minor_km'][0]:.1f}-{boot['minor_km'][1]:.1f})")
@@ -233,7 +233,7 @@ def _angle_between(a_deg: float, b_deg: float) -> float:
 def compare(found: dict) -> None:
     """ours vs ops"""
     print("\nvs ops")
-    print(f"  {'':<16}{'centre E, N km':>20}{'miss':>8}{'99% axes km':>18}{'km^2':>8}")
+    print(f"  {'':<16}{'center E, N km':>20}{'miss':>8}{'99% axes km':>18}{'km^2':>8}")
     for case, ops in OPS.items():
         e, n = east_north_km(*ops["lat_lon"], TARGET_LAT_DEG, TARGET_LON_DEG)
         a, b = ops["axes_km"]

@@ -33,8 +33,10 @@ T0_UTC = "2006-01-15T09:56:42.300"  # primer's clock
 COVERAGE_END_UTC = "2006-01-15T10:03:54.81566"  # primer
 WGS84_A_KM, WGS84_F = 6378.137, 1 / 298.257223563
 
-# primer checkpoints (s, km)
-CHECKPOINTS = [(40.0, 73.546), (60.0, 54.584), (90.0, 42.163), (133.1, 31.663), (137.9, 30.547)]
+# primer checkpoints (s, km, earth-fixed km/s)
+CHECKPOINTS = [(40.0, 73.546, 12.2260), (60.0, 54.584, 8.4509), (90.0, 42.163, 2.1660),
+               (133.1, 31.663, 0.4194), (137.9, 30.547, 0.3649)]
+LAST_H_KM, LAST_SPEED = 4.228, 0.0414  # primer's ~432.516 s row, taken at the exact coverage end
 
 # primer entry crossing at r = 6503.14 km: s, km/s, deg, km, earth-fixed km/s
 ENTRY_RADIUS_KM = 6503.14
@@ -157,20 +159,23 @@ def main() -> None:
     except SpiceyError:
         print("ok no extrapolation")
 
-    worst = 0.0
-    for t_s, h_km in CHECKPOINTS:
-        h = geodetic_state(t0 + t_s)[2] / 1e3
-        worst = max(worst, abs(h - h_km))
-    print("ok" if worst < 0.001 else "FAIL", "checkpoints within", round(worst * 1e3, 2), "m")
+    worst_h = worst_v = 0.0
+    for t_s, h_km, v_kms in CHECKPOINTS + [(t_end - t0, LAST_H_KM, LAST_SPEED)]:
+        g = geodetic_state(t0 + t_s)
+        worst_h = max(worst_h, abs(g[2] / 1e3 - h_km))
+        worst_v = max(worst_v, abs(np.linalg.norm(g[3:]) / 1e3 - v_kms))
+    print("ok" if worst_h < 0.001 and worst_v < 1e-4 else "FAIL", "checkpoints within",
+          round(worst_h * 1e3, 2), "m,", round(worst_v * 1e3, 3), "m/s, last one at", round(t_end - t0, 5), "s")
+    print("t0", T0_UTC, "UTC = et", round(t0, 6), "s TDB past J2000")
     check_entry(t0)
     check_proxy(t0)
 
     # every second + the last epoch
     times = np.append(np.arange(0.0, t_end - t0, 1.0), t_end - t0)
-    rows = np.array([[t, *geodetic_state(t0 + t)] for t in times])
-    header = "t_s,lat_deg,lon_deg,h_m,v_east_mps,v_north_mps,v_up_mps"
+    rows = np.array([[t, *geodetic_state(t0 + t), t0 + t] for t in times])
+    header = "t_s,lat_deg,lon_deg,h_m,v_east_mps,v_north_mps,v_up_mps,et_s"  # et_s: TDB s past J2000
     np.savetxt(OUT, rows, delimiter=",", header=header, comments="",
-               fmt=["%.5f", "%.7f", "%.7f", "%.2f", "%.3f", "%.3f", "%.3f"])
+               fmt=["%.5f", "%.7f", "%.7f", "%.2f", "%.3f", "%.3f", "%.3f", "%.6f"])
     print("wrote", OUT.name)
 
 

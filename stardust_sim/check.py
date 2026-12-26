@@ -415,7 +415,7 @@ def check_spk_track(t_end_s: float = 500.0) -> None:
     h = np.asarray(geodetic(pos)[0])
     t_spk_clock = clock + SPK_CLOCK_OFFSET_S  # our rows on the SPK's clock
 
-    s_t, s_lat, s_lon, s_h, s_ve, s_vn, _ = np.loadtxt(_SPK_TRACK_PATH, delimiter=",", skiprows=1, unpack=True)
+    s_t, s_lat, s_lon, s_h, s_ve, s_vn = np.loadtxt(_SPK_TRACK_PATH, delimiter=",", skiprows=1, usecols=range(6), unpack=True)
 
     def split(d_e, d_n, ve, vn):
         speed = np.hypot(ve, vn)
@@ -569,10 +569,23 @@ def check_dispersions(n_profiles: int = 2000, t_end_s: float = 950.0) -> None:
                 and abs(size_p99 / p99_th - 1) < 0.02 and bias < 5 / np.sqrt(2 * n_att))
     v = D.sample(seed, "pre_entry", {"pointing_x": 3.0, "pointing_y": 4.0, "tipoff_x": -1.0, "tipoff_y": 0.0})["vehicle"]
     ok_set = (np.isclose(v["POINTING_ERROR_DEG"], 5 * sig) and np.isclose(v["POINTING_PHASE_DEG"], np.degrees(np.arctan2(4, 3)))
-              and np.isclose(v["TIPOFF_RATE_DEG_S"], D.SIGMA_TIPOFF_DEG_S) and np.isclose(v["TIPOFF_PHASE_DEG"], 180.0))
+              and np.isclose(v["TIPOFF_RATE_DEG_S"], abs(D._uniform(-1.0, D.TIPOFF_HALF_DEG_S)))
+              and np.isclose(v["TIPOFF_PHASE_DEG"], 180.0))
     ok_att = ok_zero and ok_stats and ok_set
 
-    ok = ok_gen and moved_m < 1.0 and same and ok_uniform and ok_two and single_same and shared and ok_att
+    # 8. mass properties: z = 0 is the nominal exactly, z = 1 moves each by one sigma
+    from . import vehicle as V
+    mass_names = ("INERTIA_KGM2", "INERTIA_OFF_DIAG_KGM2", "CG_OFFSET_M", "CG_FROM_NOSE_M", "SPIN_RAD_S")
+    zero_m = D.sample(seed, "pre_entry", dict.fromkeys(D.MASS, 0.0))["vehicle"]
+    one_m = D.sample(seed, "pre_entry", dict.fromkeys(D.MASS, 1.0))["vehicle"]
+    ok_mass = (all(zero_m[k] == getattr(V, k) for k in mass_names)
+               and np.allclose(one_m["INERTIA_KGM2"], np.multiply(V.INERTIA_KGM2, 1 + np.array(D.SIGMA_INERTIA_FRAC)))
+               and np.allclose(one_m["INERTIA_OFF_DIAG_KGM2"], np.add(V.INERTIA_OFF_DIAG_KGM2, D.SIGMA_PRODUCT_KGM2))
+               and np.allclose(np.subtract(one_m["CG_OFFSET_M"], V.CG_OFFSET_M), [0.0, D.SIGMA_CG_RADIAL_M, D.SIGMA_CG_RADIAL_M])
+               and np.isclose(one_m["CG_FROM_NOSE_M"] - V.CG_FROM_NOSE_M, D.SIGMA_CG_AXIAL_M)
+               and np.isclose(one_m["SPIN_RAD_S"] - V.SPIN_RAD_S, np.radians(4.0)))
+
+    ok = ok_gen and moved_m < 1.0 and same and ok_uniform and ok_two and single_same and shared and ok_att and ok_mass
     print(f"check 16 {tag(ok)} dispersions")
     print(f"  {tag(ok_gen)} gauss-markov: |mean| {worst_mean:.3f}, |std-1| {worst_std:.3f}, corr {corr:.3f} "
           f"(expect {target:.3f})")
@@ -582,6 +595,7 @@ def check_dispersions(n_profiles: int = 2000, t_end_s: float = 950.0) -> None:
     print(f"  {tag(single_same and shared)} seed pairing")
     print(f"  {tag(ok_att)} attitude: tilt mean {size_mean:.3f} (theory {mean_th:.3f}), 99% {size_p99:.3f} "
           f"(theory {p99_th:.3f}), direction bias {bias:.3f}")
+    print(f"  {tag(ok_mass)} mass properties: z = 0 nominal, z = 1 one sigma (roll 4 deg/s)")
 
 
 # check 17 case: run_0000488 of the first pre_entry campaign (drogue fired at ~60 km)
@@ -604,7 +618,7 @@ def check_gswitch_chatter(t_end_s: float = 200.0) -> None:
     from . import dispersions as D
 
     # single scale density, that's what it was found with
-    settings = D.sample(CHATTER_PROFILE_SEED, "pre_entry", {**CHATTER_Z, **dict.fromkeys(D.ATTITUDE, 0.0)},
+    settings = D.sample(CHATTER_PROFILE_SEED, "pre_entry", {**CHATTER_Z, **dict.fromkeys(D.ATTITUDE + D.MASS, 0.0)},
                         density_model="single")
 
     def drogue(min_armed_s: float | None) -> tuple[float, float, float] | None:

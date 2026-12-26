@@ -133,25 +133,25 @@ def runs(row: np.ndarray) -> list[tuple[int, int]]:
 
 
 def trace(mask: np.ndarray, top_row: int, tol: float = 12.0, max_gap: int = 15):
-    """follow the trace up from its lowest row: rows, centres, widths"""
+    """follow the trace up from its lowest row: rows, centers, widths"""
     filled = np.flatnonzero(mask.any(axis=1))
     bottom = int(filled.max())
     first = max(runs(mask[bottom]), key=lambda r: r[1] - r[0])  # start on the widest stretch
-    rows, centres, widths = [bottom], [(first[0] + first[1]) / 2], [first[1] - first[0] + 1]
+    rows, centers, widths = [bottom], [(first[0] + first[1]) / 2], [first[1] - first[0] + 1]
     gap = 0
     for y in range(bottom - 1, top_row - 1, -1):
-        near = [r for r in runs(mask[y]) if abs((r[0] + r[1]) / 2 - centres[-1]) <= tol + 2 * gap]
+        near = [r for r in runs(mask[y]) if abs((r[0] + r[1]) / 2 - centers[-1]) <= tol + 2 * gap]
         if not near:
             gap += 1
             if gap > max_gap:
                 break
             continue
-        r = min(near, key=lambda r: abs((r[0] + r[1]) / 2 - centres[-1]))
+        r = min(near, key=lambda r: abs((r[0] + r[1]) / 2 - centers[-1]))
         rows.append(y)
-        centres.append((r[0] + r[1]) / 2)
+        centers.append((r[0] + r[1]) / 2)
         widths.append(r[1] - r[0] + 1)
         gap = 0
-    return np.array(rows), np.array(centres), np.array(widths, dtype=float)
+    return np.array(rows), np.array(centers), np.array(widths, dtype=float)
 
 
 def smooth(rows: np.ndarray, values: np.ndarray, half: int) -> np.ndarray:
@@ -166,12 +166,12 @@ def smooth(rows: np.ndarray, values: np.ndarray, half: int) -> np.ndarray:
 def digitize(rgb: np.ndarray, axis: str):
     """one plot -> height, wind, width"""
     mask = opening(red_mask(rgb), OPEN_PX)
-    rows, centres, widths = trace(mask, top_row=int(np.floor(Y_ZERO_KM_PX - 30 * PX_PER_KM)))
-    centres_s = smooth(rows, centres, SMOOTH_ROWS)
+    rows, centers, widths = trace(mask, top_row=int(np.floor(Y_ZERO_KM_PX - 30 * PX_PER_KM)))
+    centers_s = smooth(rows, centers, SMOOTH_ROWS)
     h_m = px_to_km(rows) * 1000.0
     order = np.argsort(h_m)  # np.interp needs ascending heights
-    wind = px_to_mps(centres_s, axis)
-    return h_m[order], wind[order], (widths / PX_PER_MPS)[order], (rows, centres_s)
+    wind = px_to_mps(centers_s, axis)
+    return h_m[order], wind[order], (widths / PX_PER_MPS)[order], (rows, centers_s)
 
 
 def blue_mask(rgb: np.ndarray) -> np.ndarray:
@@ -180,8 +180,8 @@ def blue_mask(rgb: np.ndarray) -> np.ndarray:
     return (b > 150) & (r < 120) & (g < 120)
 
 
-def thin_centres(row: np.ndarray, max_width: int) -> list[float]:
-    """centres of thin blue runs in one row"""
+def thin_centers(row: np.ndarray, max_width: int) -> list[float]:
+    """centers of thin blue runs in one row"""
     return [(a + b) / 2 for a, b in runs(row) if b - a + 1 <= max_width]
 
 
@@ -200,7 +200,7 @@ def track_smooth(mask: np.ndarray, seed: tuple[int, float], step: int) -> dict[i
             degree = 2 if len(recent) >= 25 else 1
             pred = np.polyval(np.polyfit(recent[:, 0], recent[:, 1], degree), y)
         window = GRAM_TOL_PX + GRAM_GROW_PX * gap
-        near = [c for c in thin_centres(mask[y], GRAM_MAX_WIDTH_PX) if abs(c - pred) <= window]
+        near = [c for c in thin_centers(mask[y], GRAM_MAX_WIDTH_PX) if abs(c - pred) <= window]
         if near:
             pts.append((y, min(near, key=lambda c: abs(c - pred))))
             gap = 0
@@ -484,12 +484,12 @@ def main() -> None:
     for k, axis in enumerate(IMAGE_INDEX):
         img = Image.fromarray(plots[axis].astype(np.uint8))
         draw = ImageDraw.Draw(img)
-        rows, centres = traced[axis][3]
-        for y, x in zip(rows, centres):
+        rows, centers = traced[axis][3]
+        for y, x in zip(rows, centers):
             draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=(0, 200, 0))
-        for (rows, cols), colour in [(gram[axis]["traced_px"], (0, 220, 255)), (gram[axis]["envelope_px"], (255, 0, 255))]:
+        for (rows, cols), color in [(gram[axis]["traced_px"], (0, 220, 255)), (gram[axis]["envelope_px"], (255, 0, 255))]:
             for y, x in zip(rows, cols):
-                draw.point([(x - 1, y), (x, y), (x + 1, y)], fill=colour)
+                draw.point([(x - 1, y), (x, y), (x + 1, y)], fill=color)
         draw_bounds(draw, spread[axis])
         overlay.paste(img, (k * w, 0))
     img = Image.fromarray(density_rgb.astype(np.uint8))

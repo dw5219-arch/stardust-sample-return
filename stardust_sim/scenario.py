@@ -92,6 +92,15 @@ def summarize(df) -> dict:
     out["touch_t"] = float(t_touch)
     # speed from the last row before contact: the ground spring already slows the next one
     out["touch_mps"] = float(np.linalg.norm(np.asarray(W.air_velocity(pos[k_land - 1], vel[k_land - 1]))))
+    # same row, against the ground: sink straight down, drift sideways with the wind
+    r = pos[k_land - 1]
+    v_g = np.asarray(W.ground_velocity(r, vel[k_land - 1]))
+    up = np.asarray(W.geodetic(r)[1])
+    east = np.array([-r[1], r[0], 0.0]) / np.hypot(r[0], r[1])
+    north = np.cross(up, east)
+    out["touch_sink_mps"] = float(-(v_g @ up))
+    out["touch_drift_mps"] = float(np.hypot(v_g @ east, v_g @ north))
+    out["touch_drift_deg"] = float(np.degrees(np.arctan2(v_g @ east, v_g @ north)) % 360)  # toward, from north
     lat, lon = (float(x) for x in W.lat_lon(r_touch, t_touch))
     out["lat"], out["lon"] = lat, lon
     out["e_km"], out["n_km"] = east_north_km(lat, lon, TARGET_LAT_DEG, TARGET_LON_DEG)

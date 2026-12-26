@@ -20,8 +20,8 @@ ROOT = pathlib.Path(__file__).parent.parent
 OUT = ROOT / "out" / "forecast"
 BOUNDARY = ROOT / "data" / "recovery_boundary.csv"  # ASSUMPTION: 80 x 40 km along the track, on the target
 
-FORECASTS = {"pre-entry": "pre_entry_att", "revised": "revised_att"}  # search areas: before / after the balloon
-TRUTHS = {"storm": "truth_storm_att", "weakened": "truth_weakened_att"}
+FORECASTS = {"pre-entry": "pre_entry_table2", "revised": "revised_table2"}  # search areas: before / after the balloon
+TRUTHS = {"storm": "truth_storm_table2", "weakened": "truth_weakened_table2"}
 CONFIDENCES = (0.5, 0.9, 0.99)
 
 

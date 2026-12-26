@@ -37,8 +37,14 @@ DENSITY_MODEL = "two_scale"
 SIGMA_FPA_DEG = 0.0017 / 3
 SIGMA_BARO_M = 730.0 / 3
 SIGMA_CA_FRAC = 0.03 / 3
-SIGMA_POINTING_DEG = V.POINTING_3SIGMA_DEG / 3  # per axis, Ref 5 Table 1
-SIGMA_TIPOFF_DEG_S = V.TIPOFF_3SIGMA_DEG_S / 3  # per axis, Ref 5 Table 1
+# separation and mass properties: ops Table 2 (NTRS 20090004445 p. 7), 3 sigma / 3
+SIGMA_POINTING_DEG = 0.56 / 3  # per axis
+TIPOFF_HALF_DEG_S = 2.83  # per axis, uniform
+SIGMA_ROLL_RAD_S = math.radians(12.0) / 3
+SIGMA_CG_RADIAL_M = 0.254e-3 / 3  # ASSUMPTION: Table 2's one radial number applied per axis
+SIGMA_CG_AXIAL_M = 0.254e-3 / 3
+SIGMA_INERTIA_FRAC = (0.02 / 3, 0.05 / 3, 0.05 / 3)  # Ixx, Iyy, Izz
+SIGMA_PRODUCT_KGM2 = 0.003 / 3
 # uniform: half widths (Table 2)
 CDA_HALF_FRAC = 0.10  # drag area x (1 +- 0.10)
 G_TRIP_HALF_FRAC = 0.10  # g-switch level x (1 +- 0.10)
@@ -47,7 +53,8 @@ TIMER_HALF_S = 0.05  # timers +- 0.05 s
 # scalars, each drawn as a standard normal z
 BASE_SCALARS = ("fpa", "cda_drogue", "cda_main", "baro", "g_trip", "drogue_timer", "main_timer", "ca")
 ATTITUDE = ("pointing_x", "pointing_y", "tipoff_x", "tipoff_y")  # own stream so old seeds keep their weather
-SCALARS = BASE_SCALARS + ATTITUDE
+MASS = ("cg_y", "cg_z", "cg_axial", "ixx", "iyy", "izz", "ixy", "ixz", "iyz", "roll_rate")  # own stream too
+SCALARS = BASE_SCALARS + ATTITUDE + MASS
 
 DENSITY_TOP_M = 140_000.0
 DENSITY_STEP_M = 500.0
@@ -62,7 +69,8 @@ WEAKENED_WIND_SCALE = 0.5  # ASSUMPTION
 
 # nominals captured at import
 _NOMINAL = {name: getattr(V, name) for name in
-            ("CDA_DROGUE_M2", "CDA_MAIN_M2", "G_TRIP_G", "DROGUE_TIMER_S", "MAIN_TIMER_S")}
+            ("CDA_DROGUE_M2", "CDA_MAIN_M2", "G_TRIP_G", "DROGUE_TIMER_S", "MAIN_TIMER_S",
+             "INERTIA_KGM2", "INERTIA_OFF_DIAG_KGM2", "CG_OFFSET_M", "CG_FROM_NOSE_M", "SPIN_RAD_S")}
 _NOMINAL_TEMP_C = V.AVIONICS_TEMP_C
 
 
@@ -76,7 +84,14 @@ def _tilt(zx: float, zy: float, sigma: float) -> tuple[float, float]:
     return sigma * math.hypot(zx, zy), math.degrees(math.atan2(zy, zx))
 
 
-UNIFORM = frozenset({"cda_drogue", "cda_main", "g_trip", "drogue_timer", "main_timer"})  # the rest: Gaussian
+def _tilt_uniform(zx: float, zy: float, half_width: float) -> tuple[float, float]:
+    """two uniform components -> size, direction (deg)"""
+    x, y = _uniform(zx, half_width), _uniform(zy, half_width)
+    return math.hypot(x, y), math.degrees(math.atan2(y, x))
+
+
+UNIFORM = frozenset({"cda_drogue", "cda_main", "g_trip", "drogue_timer", "main_timer",
+                     "tipoff_x", "tipoff_y"})  # the rest: Gaussian
 
 
 def standardized(name: str, z: float) -> float:
@@ -165,6 +180,8 @@ def sample(seed: int, case: str, z: dict | None = None, length_m: float = CORREL
     z_used = {name: float(rng.standard_normal()) for name in BASE_SCALARS}
     rng_att = np.random.default_rng([seed, 2])
     z_used.update({name: float(rng_att.standard_normal()) for name in ATTITUDE})
+    rng_mass = np.random.default_rng([seed, 3])
+    z_used.update({name: float(rng_mass.standard_normal()) for name in MASS})
     if z:
         unknown = set(z) - set(SCALARS)
         if unknown:
@@ -188,8 +205,16 @@ def sample(seed: int, case: str, z: dict | None = None, length_m: float = CORREL
     }
     vehicle["POINTING_ERROR_DEG"], vehicle["POINTING_PHASE_DEG"] = _tilt(
         z_used["pointing_x"], z_used["pointing_y"], SIGMA_POINTING_DEG)
-    vehicle["TIPOFF_RATE_DEG_S"], vehicle["TIPOFF_PHASE_DEG"] = _tilt(
-        z_used["tipoff_x"], z_used["tipoff_y"], SIGMA_TIPOFF_DEG_S)
+    vehicle["TIPOFF_RATE_DEG_S"], vehicle["TIPOFF_PHASE_DEG"] = _tilt_uniform(
+        z_used["tipoff_x"], z_used["tipoff_y"], TIPOFF_HALF_DEG_S)
+    vehicle["INERTIA_KGM2"] = tuple(i * (1.0 + z_used[n] * s) for i, n, s in
+                                    zip(_NOMINAL["INERTIA_KGM2"], ("ixx", "iyy", "izz"), SIGMA_INERTIA_FRAC))
+    vehicle["INERTIA_OFF_DIAG_KGM2"] = tuple(p + z_used[n] * SIGMA_PRODUCT_KGM2 for p, n in
+                                             zip(_NOMINAL["INERTIA_OFF_DIAG_KGM2"], ("ixy", "ixz", "iyz")))
+    x0, y0, z0 = _NOMINAL["CG_OFFSET_M"]
+    vehicle["CG_OFFSET_M"] = (x0, y0 + z_used["cg_y"] * SIGMA_CG_RADIAL_M, z0 + z_used["cg_z"] * SIGMA_CG_RADIAL_M)
+    vehicle["CG_FROM_NOSE_M"] = _NOMINAL["CG_FROM_NOSE_M"] + z_used["cg_axial"] * SIGMA_CG_AXIAL_M
+    vehicle["SPIN_RAD_S"] = _NOMINAL["SPIN_RAD_S"] + z_used["roll_rate"] * SIGMA_ROLL_RAD_S
     if case == "pre_entry":
         table = wind_table(rng, length_m)
         atmosphere = {"WIND_TABLES": {**A.WIND_TABLES, "mc": table}, "WIND_TABLE": "mc"}

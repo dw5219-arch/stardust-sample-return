@@ -108,6 +108,10 @@ Requests = _c("requests")  # deploy commands sent
 ChuteOpen = _c("chute_open")  # current canopy fully open
 DrogueLeft = _c("drogue_s_left")  # -1 when not running
 MainLeft = _c("main_s_left")
+LocatorOn = _c("locator_on")  # recovery beacon, latched on at the main
+CdA = _c("cda_m2")  # chute drag area right now, fill ramp included
+WeatherVersion = _c("weather_version")  # which forecast this run flies, see weather_version()
+LogSeq = _c("log_seq")  # logger readings taken; a gap means a dropped sample
 # logger: synthetic, flagged
 AccelHi = _c("log_accel_hi", simulated="true")
 AccelLo = _c("log_accel_lo", simulated="true")
@@ -130,6 +134,9 @@ class Sequencer(el.Archetype):
     chute_open: ChuteOpen = field(default_factory=lambda: jnp.float64(0))
     drogue_s_left: DrogueLeft = field(default_factory=lambda: jnp.float64(-1))
     main_s_left: MainLeft = field(default_factory=lambda: jnp.float64(-1))
+    locator_on: LocatorOn = field(default_factory=lambda: jnp.float64(0))
+    cda_m2: CdA = field(default_factory=lambda: jnp.float64(0))
+    weather_version: WeatherVersion = field(default_factory=lambda: jnp.float64(weather_version()))
 
 
 @el.dataclass
@@ -143,6 +150,16 @@ class Sensors(el.Archetype):
     log_accel_lo: AccelLo = field(default_factory=lambda: jnp.float64(0.0))
     log_pressure: LogPressure = field(default_factory=lambda: jnp.float64(0.0))
     log_temp: LogTemp = field(default_factory=lambda: jnp.float64(0.0))
+    log_seq: LogSeq = field(default_factory=lambda: jnp.float64(0.0))
+
+
+def weather_version() -> float:
+    """0 no wind, 1 GRAM model (pre-entry), 2 balloon (revised), 3 weakened balloon"""
+    if not USE_WINDS:
+        return 0.0
+    if A.WIND_TABLE in ("gram_nominal", "mc"):
+        return 1.0
+    return 2.0 if WIND_SCALE == 1.0 else 3.0
 
 
 def entry_state() -> tuple[np.ndarray, np.ndarray]:
@@ -429,7 +446,7 @@ def switches(p: el.WorldPos, v: el.WorldVel, a: el.WorldAccel, t: SimTime,
 
 @el.map
 def logger(t: SimTime, decel: DecelAxial, p_port: PPort, hi: AccelHi, lo: AccelLo,
-           pres: LogPressure, temp: LogTemp) -> tuple[AccelHi, AccelLo, LogPressure, LogTemp]:
+           pres: LogPressure, temp: LogTemp, seq: LogSeq) -> tuple[AccelHi, AccelLo, LogPressure, LogTemp, LogSeq]:
     """synthetic telemetry at its own rates; the flight never reads it"""
     tick = jnp.round(t * SIM_HZ).astype(jnp.uint32)
     k = jax.random.split(_tick_key(t, SENSOR_SEED + 1), 4)
@@ -440,7 +457,7 @@ def logger(t: SimTime, decel: DecelAxial, p_port: PPort, hi: AccelHi, lo: AccelL
     accel_due = SE.due(tick, V.ACCEL_HZ, SIM_HZ)
     return (jnp.where(accel_due, new_hi, hi), jnp.where(accel_due, new_lo, lo),
             jnp.where(SE.due(tick, V.PRES_HZ, SIM_HZ), new_p, pres),
-            jnp.where(SE.due(tick, V.TEMP_HZ, SIM_HZ), new_temp, temp))
+            jnp.where(SE.due(tick, V.TEMP_HZ, SIM_HZ), new_temp, temp), seq + accel_due)
 
 
 @el.map
@@ -457,7 +474,9 @@ def _sequencer(
     main_cause: MainCause,
     count: OpenCount,
     requests: Requests,
-) -> tuple[Phase, TArmed, TFall, DeployTime, MainCause, OpenCount, Requests, ChuteOpen, DrogueLeft, MainLeft]:
+    locator: LocatorOn,
+) -> tuple[Phase, TArmed, TFall, DeployTime, MainCause, OpenCount, Requests, ChuteOpen, DrogueLeft, MainLeft,
+           LocatorOn, CdA]:
     """Stardust's parachute sequencer, reading the two switches"""
     h, _ = geodetic(p.linear())
     altitude = h - GROUND_ELLIPSOID_M
@@ -500,8 +519,10 @@ def _sequencer(
     chute_open = (new_phase >= DROGUE) & (fill(t, new_t_deploy) >= 1)
     drogue_left = jnp.where(new_phase == TIMING, V.DROGUE_TIMER_S - (t - new_t_fall), -1.0)
     main_left = jnp.where(new_phase == DROGUE, V.MAIN_TIMER_S - (t - new_t_deploy), -1.0)
+    new_locator = jnp.maximum(locator, (new_phase >= MAIN) * 1.0)  # never turns off
+    cda = chute(new_phase, fill(t, new_t_deploy))
     return (new_phase, new_t_armed, new_t_fall, new_t_deploy, new_main_cause, count, new_requests,
-            chute_open * 1.0, drogue_left, main_left)
+            chute_open * 1.0, drogue_left, main_left, new_locator, cda)
 
 
 @el.system
@@ -578,4 +599,8 @@ def run(t_end_s: float):
                        "capsule.log_accel_lo",
                        "capsule.log_pressure",
                        "capsule.log_temp",
+                       "capsule.log_seq",
+                       "capsule.locator_on",
+                       "capsule.cda_m2",
+                       "capsule.weather_version",
                        ],)

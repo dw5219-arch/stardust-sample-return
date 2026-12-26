@@ -1,7 +1,7 @@
 """open a case in the Elodin editor
 
-    elodin editor editor.py --addr [::]:2250
-    STARDUST_CASE=pre_entry elodin editor editor.py --addr [::]:2250
+    elodin editor editor.py --addr '[::]:2250'
+    STARDUST_CASE=pre_entry elodin editor editor.py --addr '[::]:2250'
 
 2250 so an editor already open on 2240 doesn't block it. Rearrange the layout and save it as
 editor.kdl to make it the default.
@@ -10,41 +10,78 @@ editor.kdl to make it the default.
 import os
 from pathlib import Path
 
+import numpy as np
 from elodin import ui
+from elodin.ui.expr import Expr
 
 from stardust_sim import atmosphere as A
 from stardust_sim import scenario as S
 from stardust_sim import vehicle as V
 from stardust_sim import world as W
+from stardust_sim.check import TARGET_LAT_DEG
 from stardust_sim.run import CASES
 
 case = os.environ.get("STARDUST_CASE", "revised")
 world, atmosphere, _ = CASES[case]
 
+# Expr brackets every operation; the editor has no operator precedence
+pos, vel = Expr("capsule.world_pos"), Expr("capsule.world_vel")
+x, y, z = pos[4], pos[5], pos[6]
+w_e = "%.12f" % float(W.OMEGA_EARTH[2])
+vx, vy, vz = vel[3] + w_e * y, vel[4] - w_e * x, vel[5]
+GROUND_VEL = "(%s, %s, %s)" % (vx, vy, vz)
+SPEED = ((vx * vx + vy * vy + vz * vz).sqrt() / 1000.0)
+
+# geocentric radius at the target, plus the ground: ~0.5 km low at entry, within 30 m below 30 km
+lat = np.radians(TARGET_LAT_DEG)
+a, b = W.WGS84_A_M, W.WGS84_B_M
+r_target = np.sqrt(((a * a * np.cos(lat)) ** 2 + (b * b * np.sin(lat)) ** 2)
+                   / ((a * np.cos(lat)) ** 2 + (b * np.sin(lat)) ** 2))
+HEIGHT = ((x * x + y * y + z * z).sqrt() - "%.1f" % (r_target + W.GROUND_ELLIPSOID_M)) / 1000.0
+
+up = W.ENTRY_POS_M / np.linalg.norm(W.ENTRY_POS_M)
+side = np.cross(W.ENTRY_VEL_MPS, W.ENTRY_POS_M)
+side /= np.linalg.norm(side)
+cam = 5.0 * side + 1.5 * up
+
 layout = ui.schematic(
     ui.hsplit(
-        # camera 4 m off the capsule, looking at it
-        ui.viewport(
-            name="Capsule",
-            pos="capsule.world_pos + (0,0,0,0, 4.0,4.0,2.0)",
-            look_at="capsule.world_pos",
-            show_grid=True,
+        ui.vsplit(
+            ui.viewport(
+                name="Capsule: white = nose, orange = ground velocity",
+                pos="capsule.world_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(cam),
+                look_at="capsule.world_pos",
+                up="(%.4f, %.4f, %.4f)" % tuple(up),
+                show_view_cube=False,  # its compass assumes a local frame, ours is earth-centered
+                share=0.7,
+            ),
+            ui.graph("capsule.drogue_s_left, capsule.main_s_left", name="Timers left (s): drogue, main", share=0.3),
+            share=0.45,
         ),
         ui.vsplit(
-            ui.graph("capsule.decel_g, capsule.decel_axial, capsule.gsw_closed",
-                     name="G-switch: decel (g), axial (g), closed"),
-            ui.graph("capsule.log_accel_hi, capsule.log_accel_lo", name="Logger accel, 50 g and 16 g (simulated)"),
-            ui.graph("capsule.p_port, capsule.baro_closed", name="Baroswitch: port pressure (Pa), closed"),
-            ui.graph("capsule.phase", name="Phase (0 entry, 1 armed, 2 timing, 3 drogue, 4 main, 5 landed)"),
-            ui.graph("capsule.drogue_s_left, capsule.main_s_left", name="Timers left (s)"),
+            ui.hsplit(
+                ui.graph(str(HEIGHT), name="Height above ground (km)", colors=["white"]),
+                ui.graph(str(SPEED), name="Ground speed (km/s)", colors=["white"]),
+            ),
+            ui.hsplit(
+                ui.graph("capsule.decel_g, capsule.log_accel_hi, capsule.log_accel_lo",
+                         name="Decel (g): true, logger 50 g, logger 16 g"),
+                ui.graph("capsule.pressure / 1000.0, capsule.p_port / 1000.0",
+                         name="Pressure (kPa): outside, baroswitch port"),
+            ),
+            ui.hsplit(
+                ui.graph("capsule.phase, capsule.gsw_closed, capsule.baro_closed, capsule.locator_on",
+                         name="Phase 0-5, g-switch, baroswitch, locator", auto_y_range=False, y_min=-0.3, y_max=5.3),
+                ui.graph("capsule.cda_m2", name="Chute drag area (m^2)", colors=["white"]),
+            ),
+            share=0.55,
         ),
     ),
-    # the capsule: nose arrow in body axes, velocity arrow, flight path
-    ui.vector_arrow("(1.0, 0.0, 0.0)", origin="capsule.world_pos", name="nose", body_frame=True,
-                    color=ui.color(230, 230, 230)),
-    ui.vector_arrow("capsule.world_vel[3],capsule.world_vel[4],capsule.world_vel[5]",
-                    origin="capsule.world_pos", name="velocity", normalize=True, color=ui.color(244, 114, 48)),
-    ui.object_3d("capsule.world_pos", mesh=ui.sphere(radius=0.4, color=ui.color(200, 200, 210))),
+    ui.object_3d("capsule.world_pos", mesh=ui.glb("capsule.glb")),
+    ui.vector_arrow("(1.0, 0.0, 0.0)", origin="capsule.world_pos", name="nose", body_frame=True, show_name=False,
+                    scale=1.2, thickness=0.15, color=ui.color(230, 230, 230)),
+    ui.vector_arrow(GROUND_VEL, origin="capsule.world_pos", name="ground velocity", normalize=True, show_name=False,
+                    scale=1.2, thickness=0.15, color=ui.color(244, 114, 48)),
     ui.line_3d("capsule.world_pos", line_width=2.0),
 )
 

@@ -9,12 +9,12 @@ end. Pages are PDF pages of the NTRS downloads.
 |---|---|---|
 | Primer | [elodin#1096](https://github.com/elodin-sys/elodin/issues/1096) | Brief, entry state, checkpoints, 3 g proxy values, 11-row balloon table, 4.5 m/s preflight landing speed, acceptance tests |
 | Ops paper | Entry, descent and landing operations analysis for the Stardust capsule, [NTRS 20060028186](https://ntrs.nasa.gov/citations/20060028186) | Requirements (p. 3), dispersion Table 2 (p. 5), balloon and GRAM winds and density spread (p. 6), footprint Table 3 (p. 8), forecasts Fig. 10 and text (p. 9) |
-| Ops journal version | [NTRS 20090004445](https://ntrs.nasa.gov/citations/20090004445) | 6DOF through drogue, then 3DOF (p. 9) |
+| Ops journal version | [NTRS 20090004445](https://ntrs.nasa.gov/citations/20090004445) | 6DOF through drogue, then 3DOF (p. 9); Table 2 separation and mass-property 3σ (p. 7) |
 | BET | Stardust entry reconstruction, AIAA 2008-1198, [NTRS 20080008567](https://ntrs.nasa.gov/citations/20080008567) | Sequencer settings, 13.5 rpm spin, baroswitch ±730 m (p. 2); landing coordinates Fig. 3 (p. 3); drogue 31.03 km, main 3.428 km, timings (pp. 5–6); baroswitch temperature shifts (p. 6); peak 32.89 g |
 | Reconstruction slides | [NTRS 20080013470](https://ntrs.nasa.gov/citations/20080013470) | Mass 45.8 kg, entry time (p. 2) |
 | Aero paper | Mitcheltree et al., AIAA 97-2304, [NTRS 20040105538](https://ntrs.nasa.gov/citations/20040105538) | Geometry and nose radius (p. 2); Knudsen bridge Eqs. 1–2; C_A Figs. 3, 15; DSMC Table 1; normal force and moment Figs. 2, 7, 16–17, Tables 2, 3, 5 |
 | Spin tunnel | [NTRS 19970017058](https://ntrs.nasa.gov/citations/19970017058) | Older inertia tensor, Table 1 (p. 4, sensitivity case); drogue drag area 2.24 ft² (p. 10) |
-| Ref 5 | Desai, Mitcheltree, Cheatwood, AIAA 97-3812, [NTRS 19970026977](https://ntrs.nasa.gov/citations/19970026977) | Entry pointing and tip-off 3σ, Table 1; mass properties, Table 3 |
+| Ref 5 | Desai, Mitcheltree, Cheatwood, AIAA 97-3812, [NTRS 19970026977](https://ntrs.nasa.gov/citations/19970026977) | Entry pointing and tip-off 3σ, Table 1 (spin study only); mass properties, Table 3 |
 | Press kit | [JPL Stardust return press kit](https://www.jpl.nasa.gov/news/press_kits/stardust-return.pdf) | 8.2 m main (p. 29), 45.7 kg cross-check (p. 28) |
 | USSA 1976 | U.S. Standard Atmosphere 1976, [NTRS 19770009539](https://ntrs.nasa.gov/citations/19770009539) | Atmosphere below 86 km (formulas) and above (Table I, pp. 68–69) |
 | GRAM-80 | GRAM Mod 3, NASA CR-3256, [NTRS 19800011423](https://ntrs.nasa.gov/citations/19800011423) | Two-scale density: large-scale variance fraction (p. B-58), vertical and horizontal scales (p. D-36) |
@@ -39,8 +39,8 @@ one second later is refused.
 
 | File | Made by | From | Checked by |
 |---|---|---|---|
-| `spk_track.csv` | `make_spk_track.py` | SPK, every second, ITRF93, no wind | Primer checkpoints within 0.36 m. The same script also checks the entry crossing (+0.00895 s, 12.799401 km/s, −8.212372°, 134.44261 km, Earth-fixed 12.450706 km/s) and the 3 g proxy (up 36.683 s, down 117.094 s, peak 31.44 g at 61.0 s; first-crossing drogue at 51.72 s, before the peak) |
-| `entry_state_cirs.csv` | `make_entry_state.py` | Primer J2000 entry state → CIRS + Earth rotation angle (astropy/ERFA) | Reproduces the primer's latitude, longitude, height and speed to the metre (and Check 10) |
+| `spk_track.csv` | `make_spk_track.py` | SPK, every second, ITRF93, no wind; `t_s` from 09:56:42.300 UTC and `et_s` in TDB seconds past J2000 | Primer checkpoints within 0.36 m and 0.03 m/s, the last one at the exact coverage end (432.51566 s). The same script also checks the entry crossing (+0.00895 s, 12.799401 km/s, −8.212372°, 134.44261 km, Earth-fixed 12.450706 km/s) and the 3 g proxy (up 36.683 s, down 117.094 s, peak 31.44 g at 61.0 s; first-crossing drogue at 51.72 s, before the peak) |
+| `entry_state_cirs.csv` | `make_entry_state.py` | Primer J2000 entry state → CIRS + Earth rotation angle (astropy/ERFA) | Reproduces the primer's latitude, longitude, height and speed to the meter (and Check 10) |
 | `msis_2006-01-15.csv` | `make_msis_profile.py` | NRLMSIS 2.1 | Check 9 |
 | `ussa1976_86_150km.csv` | typed by hand | USSA 1976 Table I | Check 9 |
 | `balloon_winds_primer.csv` | typed by hand | Primer's 11-row table | — |
@@ -82,6 +82,7 @@ without downloading the PDFs.
 | `vehicle` logger | 200/50/10 Hz, ±50 and ±16 g, bias 0.02 g, noise 0.01 g, 5 Pa, 0.2 °C | The primer's proposed rates; ranges and errors are generic |
 | `forecast` pre-entry | available E−4.5 h | Papers only say it existed before the separation go |
 | `dispersions.CORRELATION_LENGTH_M` | 5 km | Small-scale wind and density correlation (GRAM-80 small scale is similar) |
+| `dispersions.SIGMA_CG_RADIAL_M` | ±0.254 mm (3σ) per axis | Table 2 gives one radial number |
 | `dispersions.SIGMA_CA_FRAC` | ±3% (3σ) | Beyond ops Table 2 |
 | `dispersions.SIGMA_BARO_M` | ±730 m (3σ) | BET p. 2, treated as Gaussian |
 | `dispersions.WEAKENED_WIND_SCALE` | 0.5 | The "storm eased" truth case |

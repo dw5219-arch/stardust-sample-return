@@ -53,7 +53,7 @@ def page_image(reader: PdfReader, page: int) -> Image.Image:
 
 
 def groups(idx) -> list[float]:
-    """centres of runs of consecutive indices"""
+    """centers of runs of consecutive indices"""
     out, cur = [], [idx[0]]
     for i in idx[1:]:
         if i == cur[-1] + 1:
@@ -133,10 +133,10 @@ def fig7(reader: PdfReader, overlay: list) -> np.ndarray:
         curves[name][gap] = np.interp(grid[gap], [81, ta[0]], [curves[name][81], tv[0, j]])
     rgb = img.convert("RGB")
     draw = ImageDraw.Draw(rgb)
-    for name, colour in (("fm", "red"), ("kn0136", "green"), ("kn003", "blue"), ("cont", "magenta")):
+    for name, color in (("fm", "red"), ("kn0136", "green"), ("kn003", "blue"), ("cont", "magenta")):
         for a, v in zip(grid, curves[name]):
             x, y = (a - fx[1]) / fx[0], np.polyval(gy, v)
-            draw.ellipse([x - 3, y - 3, x + 3, y + 3], outline=colour)
+            draw.ellipse([x - 3, y - 3, x + 3, y + 3], outline=color)
     overlay.append(("Fig. 7", rgb))
     return np.column_stack([grid] + [curves[k] for k in ("fm", "kn0136", "kn003", "cont")])
 
@@ -197,10 +197,10 @@ def fig2(reader: PdfReader, overlay: list) -> np.ndarray:
     cn[0] = cm[0] = cn[-1] = cm[-1] = 0.0
     rgb = img.convert("RGB")
     draw = ImageDraw.Draw(rgb)
-    for arr, colour in ((ca, "red"), (cn, "blue"), (cm, "green")):
+    for arr, color in ((ca, "red"), (cn, "blue"), (cm, "green")):
         for a, v in zip(grid, arr):
             x, y = to_px(a, v)
-            draw.ellipse([x - 3, y - 3, x + 3, y + 3], outline=colour)
+            draw.ellipse([x - 3, y - 3, x + 3, y + 3], outline=color)
     overlay.append(("Fig. 2", rgb))
     return np.column_stack([grid, ca, cn, cm])
 

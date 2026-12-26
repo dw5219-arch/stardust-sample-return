@@ -17,7 +17,7 @@ uv sync                                          # Python 3.13 + Elodin into .ve
 uv run python -m stardust_sim.check              # 23 self-checks
 uv run python -m stardust_sim.run                # nominal flight on the balloon winds
 uv run python -m stardust_sim.run reconstruct    # the sequencer's timing vs the real chute times
-elodin editor editor.py --addr [::]:2250         # watch it in the Elodin editor (STARDUST_CASE=pre_entry ...)
+elodin editor editor.py --addr '[::]:2250'       # watch it in the Elodin editor (STARDUST_CASE=pre_entry ...)
 ```
 
 ```
@@ -29,12 +29,20 @@ revised
   main_cause baro
   touch_t 811.61
   touch_mps 4.78
+  touch_sink_mps 4.78
+  touch_drift_mps 9.53
+  touch_drift_deg 133.17
   ...
   miss_km 8.26
   vs_real_km 4.74
   requirements pass
   99% ellipse 31.1 x 4.3 km, real landing OUTSIDE
+  touch_t sd 41.3 s over 1000 runs
 ```
+
+At touchdown the capsule sinks at 4.78 m/s and drifts 9.5 m/s with the surface wind (ground
+relative). Scoring ends at the first crossing of the ground, interpolated between ticks. The spread
+comes from the campaign.
 
 Cases for `run`: `revised` (balloon winds, default), `pre_entry` (GRAM nominal winds, the forecast
 before the balloon), `weakened` (balloon winds at half strength), `reconstruct`.
@@ -56,7 +64,9 @@ stardust_sim/forecast.py     forecasts tagged by when they existed (release at E
 stardust_sim/attitude.py     attitude grading and the spin-rate study
 stardust_sim/scenario.py     what-if runs (wind, baroswitch temperature, drogue drag)
 stardust_sim/check.py        self-checks 1-23
-editor.py                    opens a case in the Elodin editor: 3D view, switch, logger and timer graphs
+editor.py                    opens a case in the Elodin editor: 3D capsule with nose and velocity
+                             arrows; height, speed, decel, pressure, switch, timer and chute graphs
+assets/capsule.glb           the capsule shape for the editor (data/make_capsule_glb.py, aero paper p. 2)
 data/                        tables digitized from the papers, and the scripts that made them
 mc/                          campaign plans, the score hook and (git-ignored) results
 ```
@@ -74,7 +84,11 @@ that closes above 10.11 psi at its port. It reads them every 5 ms tick.
 3. **Drogue** 15.04 s later.
 4. **Main** when the 350.6 s timer runs out **or** the baroswitch sees 10.11 psi, whichever comes
    first. If both trip on the same tick, the sequencer keeps both reasons and issues one request
-   (Check 21).
+   (Check 21). The locator beacon latches on here.
+
+Every step of this is an Elodin component you can graph: the switch states, the open count, the
+timers left, the requests sent, the drag area through each fill ramp (`cda_m2`), the locator, and
+`weather_version`, which records the winds the run flew (0 none, 1 GRAM, 2 balloon, 3 weakened).
 
 ## Why the main opened early
 
@@ -97,19 +111,21 @@ change the capsule's path. In the code the capsule's world never reads the forec
 
 ### Forecasts vs the operations team
 
-Each forecast is 1000 Monte Carlo runs (`mc/out/*_att`). Positions are km east and north of the
+Each forecast is 1000 Monte Carlo runs (`mc/out/*_table2`). Positions are km east and north of the
 target, and the ops values were measured off the ops paper's Fig. 10.
 
 | | Center E, N km | Miss | 99% ellipse | Area |
 |---|---|---|---|---|
 | Pre-entry, ops | −4.94, −1.78 | 5.25 km | 45.1 × 19.2 km | 680 km² |
-| Pre-entry, ours | −4.74, −2.23 | 5.24 km | 36.8 × 18.6 km | 537 km² |
+| Pre-entry, ours | −4.75, −2.22 | 5.25 km | 36.8 × 18.5 km | 536 km² |
 | Revised, ops | −2.02, +8.99 | 9.22 km | 38.1 × 8.2 km | 245 km² |
-| Revised, ours | −1.55, +7.94 | 8.10 km | 31.1 × 4.3 km | 105 km² |
+| Revised, ours | −1.57, +7.94 | 8.10 km | 31.2 × 4.3 km | 105 km² |
 
 Requirements, graded on every run: peak deceleration below 40 g, drogue Mach between 1.2 and 1.6,
-attitude below 10° at entry and peak heating, below 30° at the drogue. 996 of 1000 runs pass in each
-forecast (99.0–99.8%), and all failures are drogue Mach above 1.6. Every run lands.
+attitude below 10° at entry and peak heating, below 30° at the drogue. 997 of 1000 pre-entry runs
+pass (99.1–99.9%) and 995 revised (98.8–99.8%). All failures are drogue Mach just above 1.6, and
+every run lands. The worst attitude at the drogue is 24.8° (25.7° in the storm truth), under the
+30° limit.
 
 ### The weather story
 
@@ -119,8 +135,8 @@ strength.
 
 | Search area | Holds storm truth | Holds weakened truth |
 |---|---|---|
-| Pre-entry (537 km²) | 0.8% | 98.5% |
-| Revised (105 km²) | 98.6% | 0.0% |
+| Pre-entry (536 km²) | 0.9% | 98.5% |
+| Revised (105 km²) | 98.7% | 0.0% |
 
 If the storm held, the balloon cut the search by a factor of 9.5 at equal confidence. The real
 landing sits between the two clouds, just outside the revised ellipse. The ops paper puts this down
@@ -142,19 +158,33 @@ sequencer. The forced run also exposes two model errors that the blind run hides
 time our capsule is 180 m low and slightly slow, and under the drogue it falls about 8% too fast
 (590 m low by the main).
 
+Nobody measured the g-switch edge. The run prints three estimates:
+
+| | Switch opens | Drogue |
+|---|---|---|
+| NASA trajectory (3 g proxy) | 117.09 s | 132.13 s |
+| Our sim | 116.09 s | command 131.14 s, full 132.14 s |
+| Video minus the 15.04 s timer | 122.86 s, only if there were no delays | 137.9 s |
+
+If the switch opened on the proxy's edge, mortar, inflation and visibility delays add up to 5.8 s.
+The proxy comes from a trajectory, not an accelerometer, so this bounds the delay; it doesn't
+measure it.
+
 ## Monte Carlo
 
 ```bash
 uv run ~/.cargo/bin/elodin monte-carlo run stardust_sim/mc_sim.py \
-    --campaign mc/campaign.toml --plan mc/revised_att/plan.csv --out mc/out/revised_att
+    --campaign mc/campaign.toml --plan mc/revised_table2/plan.csv --out mc/out/revised_table2
 uv run python -m stardust_sim.ellipse       # 99% ellipses, printed
 uv run python -m stardust_sim.recovery      # -> out/forecast/
 ```
 
 About 42 minutes per 1000 runs. Each plan folder has a README with its own command. The four
-campaigns behind the tables are `pre_entry_att`, `revised_att`, `truth_storm_att` and
-`truth_weakened_att`. Their `_2scale` / `truth_*` twins are the same runs before attitude was
-dispersed (paired by seed). The campaign uses database port 3240, so an editor left open on 2240
+campaigns behind the tables are `pre_entry_table2`, `revised_table2`, `truth_storm_table2` and
+`truth_weakened_table2`. The older folders are the same runs (paired by seed) with less dispersed:
+`_att` used Ref 5's wider separation errors and fixed mass properties, and `_2scale` had no
+attitude errors at all. Against `_att`, the mass properties move each landing about 90 m (median)
+and the ellipses by under 0.1 km. The campaign uses database port 3240, so an editor left open on 2240
 doesn't block it.
 
 What's dispersed:
@@ -163,7 +193,11 @@ What's dispersed:
 - drogue and main drag area, g-switch level and timers (all uniform, ops Table 2);
 - baroswitch altitude;
 - capsule axial force;
-- entry pointing error and tip-off rate (Ref 5).
+- separation pointing (±0.56°), tip-off rates (±2.83°/s, uniform) and roll rate (±12°/s);
+- cg (±0.254 mm radial and axial), inertias (±2/5/5%) and cross products (±0.003 kg m²).
+
+The last two lines follow ops Table 2 (3σ). That's every row except the entry covariance (Ref 6,
+not published) and ablation (no nominal mass loss found).
 
 ## Known gaps
 
@@ -176,7 +210,7 @@ What's dispersed:
 - **Under the drogue the capsule falls about 8% fast** (Check 12, reconstruction).
 - **Attitude at the drogue is 12.6°** against about 3° in Ref 5, because there's no pitch damping
   (no published value; ASSUMPTION).
-- **Mass, inertia and spin rate aren't dispersed.**
+- **Mass isn't dispersed** (not a Table 2 row).
 
 ## Switches and logger
 
@@ -194,8 +228,7 @@ the flight reads them. Check 23 tests both and their faults:
   g-switch. So does a reset in the 15 s between the falling edge and the drogue. We don't know
   whether Stardust had redundant switches or memory that survived a reset; the sim has neither.
 
-The campaigns were flown before the switches were added. The drogue time is unchanged, and the main
-opens 0.1 s later (the port lag), so their landings differ by meters.
+The `_table2` campaigns fly the switches. (Older folders don't, but that moves landings by meters.)
 
 ## Not modeled
 
