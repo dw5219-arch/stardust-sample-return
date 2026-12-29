@@ -67,6 +67,7 @@ stardust_sim/check.py        self-checks 1-25
 editor.py                    opens a case in the Elodin editor over Earth and Utah terrain (see below)
 assets/capsule.glb           the capsule shape for the editor (data/make_capsule_glb.py, aero paper p. 2)
 assets/overlays/forecast.json  ellipses, labels and recovery box for the editor (data/make_forecast_overlay.py)
+assets/effects/stardust/     entry glow particle effects for the editor (shock layer, hot core, wake)
 data/                        tables digitized from the papers, and the scripts that made them
 mc/                          campaign plans, the score hook and (git-ignored) results
 ```
@@ -95,8 +96,17 @@ timers left, the requests sent, the drag area through each fill ramp (`cda_m2`),
 `elodin editor editor.py --addr '[::]:2250'` opens the case over streamed Earth and Utah terrain
 (Cesium World Terrain, Bing imagery), so it needs the network and the first frames can be coarse.
 
-- **Capsule view**: a side camera on the capsule. Yellow is the nose, cyan the relative wind (the
-  air going past), orange the aero force (capsule plus chutes). Both are drawn at a fixed length.
+- **Capsule view**: a camera 5 m to the side of the capsule and 4 m above it. Yellow is the nose,
+  cyan the relative wind (the air going past), orange the aero force (capsule plus chutes). All three
+  are drawn at a fixed length.
+- **Entry glow**: GPU particles off the heat shield (`assets/effects/stardust/`, Bevy Hanabi files in
+  the format pyrotechnique writes). An orange shock layer around the shield and a 2-3 m wake trailing
+  behind it, plus an orange light that lights the backshell, scale with the nose heating (full at
+  1200 W/cm^2, just above the 1130 peak). A white-hot core fades in on top as the shield passes
+  2500 K and is full at 3500 K. The shield temperature is radiative equilibrium,
+  T = (q / (0.9 sigma))^(1/4) = 665.33 q^(1/4) with q in W/cm^2, about 3860 K at the peak. That's
+  hotter than the ~3000-3400 K quoted for PICA because q is cold-wall heating, so it only picks the
+  color. It's a picture of the sim's heating, not a flow simulation. Look at it in the night view.
 - **Ground forecast view**: straight down from 60 km over the target, with the pre-entry (tan) and
   revised (blue) 99% ellipses, the recovery box (cyan), the target and the real landing.
 - **Graphs**: height, ground speed, deceleration, pressure, angle of attack (zero after the
@@ -111,14 +121,23 @@ angle of attack, spin and heating. Nothing in the flight reads them back (Checks
   see. The real entry was at 2:56 a.m. local. `STARDUST_NIGHT=1` shows the real sky instead: the
   editor places the sun from the clock (the run starts at the entry state's 09:56:42 UTC), which
   puts it 56° below the horizon, with stars and city lights. The capsule and the forecast map
-  are dark in it, which is what the recovery team had.
+  are dark in it, which is what the recovery team had. Night suits the first two minutes (the
+  glow); day suits the chutes and the landing.
+- The capsule, its arrows, emitters and trail are drawn 2 m up. The editor's terrain sits about
+  1.5 m above our flat ground (1272.6 m) where the nominal lands, so drawn at its true height the
+  capsule ends up buried. Across the ellipses the gap runs from about −3 to +6 m, so other landings
+  float or sink a little. The height graph reads the sim, not the drawing.
+- The emitters' positions come out mirrored in x in the editor (the nose is at −x), but their
+  directions don't, so `editor.py` puts them at x = −0.283 m pointing −x. Found by looking, not
+  documented; Falcon 9 and Apollo use `orientation="absolute"` and may not see it.
 - The overlay sits 300 m up (the box 300 m above the terrain under it), because coarse terrain
   tiles otherwise cover it. From 60 km that shifts it by a pixel or two.
 - Rerun `uv run python -m data.make_forecast_overlay` after new campaigns. It draws the 10k
   forecasts.
 - Assets go into the database when it's created. If a sim from an earlier session still holds
-  2250, the editor reconnects to it with the old layout and overlay: kill it first
-  (`kill $(lsof -t -iTCP:2250 -sTCP:LISTEN)`).
+  2250, the editor reconnects to it with the old layout, overlay and effects, even after you close
+  the window: kill it first (`kill $(lsof -t -iTCP:2250 -sTCP:LISTEN)`). Start the editor from the
+  repo folder, or it can't find `editor.py` or the assets.
 
 ## Why the main opened early
 
@@ -433,8 +452,11 @@ landings by meters.)
 - **Parachute filling** beyond a 1 s linear ramp (PLACEHOLDER: no source measures it), opening
   loads, and attitude under canopy.
 - **Ablation's shape change.** The mass and cg move; the aero shape and inertia tensor don't.
-- **Ground contact.** The capsule rests on a ground spring after touchdown. It's only a floor;
-  scoring ends at the first crossing of the surface.
+- **Ground contact.** The capsule rests on a ground spring after touchdown, with friction that stops
+  the sliding and damping that stops the spin (both at 3/s). It's only a floor; scoring ends at the
+  first crossing of the surface. The ground is flat at the lake bed's height, not the real terrain,
+  which is why the editor lifts the capsule. Following the terrain would change touchdown by a
+  fraction of a second and need the campaigns rerun.
 - **SITL/HITL, a flight board trace and the infrared light-curve masks.**
 - **Switch hardware details**: redundancy, switch hysteresis, where the switches are mounted.
 

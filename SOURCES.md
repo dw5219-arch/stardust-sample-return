@@ -106,6 +106,9 @@ without downloading the PDFs.
 | `dispersions.SIGMA_BARO_M` | ±730 m (3σ) | BET p. 2, treated as Gaussian |
 | `dispersions.WEAKENED_WIND_SCALE` | 0.5 | The "storm eased" truth case |
 | `editor.py` day sun | 40° up, south-southeast | For visibility; the real entry was at night. `STARDUST_NIGHT=1` uses the real sun from the entry time instead |
+| `world.GROUND_SPIN_DAMPING` | 3/s | How fast the spin stops on the ground; no source, matched to `GROUND_FRICTION`. Acts only after touchdown, so nothing scored changes |
+| `editor.py` glow | full at 1200 W/cm², white from 2500 to 3500 K, ε = 0.9 | Display only. Temperature is radiative equilibrium on cold-wall heating, so it runs hot (~3860 K at peak against ~3000–3400 K for PICA); it only sets the color |
+| `editor.py` `LIFT_M` | 2 m | Display only: the editor's terrain is ~1.5 m above our ground where the nominal lands |
 | `recovery_boundary.csv` | 80 × 40 km | A declared exercise boundary, not a real one |
 | `check.RADAR_STEP_S` | 5 s | The radar's sample interval isn't published; the Fig. 9 marker gaps bunch at multiples of 5 s on our clock |
 | `check.RADAR_STEP_TOL`, `RADAR_ALT_RMS_M` | 2%, 300 m rms | Check 25 limits, set from the digitizing (1 px ≈ 80 m), not a source |
