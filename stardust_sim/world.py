@@ -35,6 +35,7 @@ MEAN_FREE_PATH_SL_M = 6.63e-8
 GROUND_HZ = 5.0
 GROUND_ZETA = 1.0
 GROUND_FRICTION = 3.0  # 1/s: how fast sideways sliding is stopped
+GROUND_SPIN_DAMPING = 3.0  # 1/s: same for turning, so the spin stops once it's down
 OMEGA_EARTH = np.array([0.0, 0.0, 7.2921159e-5])
 
 # True: entry-day MSIS density; pressure and sound speed stay 1976
@@ -471,7 +472,7 @@ def ablate(p: el.WorldPos, v: el.WorldVel, phase: Phase, done: Ablated) -> tuple
 
 @el.map
 def ground(f: el.Force, p: el.WorldPos, v: el.WorldVel, inertia: el.Inertia) -> el.Force:
-    """ground spring-damper and friction"""
+    """ground spring-damper, friction and spin damping"""
     h, up = geodetic(p.linear())  # up: square to the ellipsoid, not r/|r|
     h = h - GROUND_ELLIPSOID_M
 
@@ -485,8 +486,11 @@ def ground(f: el.Force, p: el.WorldPos, v: el.WorldVel, inertia: el.Inertia) -> 
     push = jnp.maximum(0.0, m * (-(w**2) * h - 2 * GROUND_ZETA * w * v_up))
     friction = -GROUND_FRICTION * m * v_side
 
+    spin = -GROUND_SPIN_DAMPING * max(V.INERTIA_KGM2) * (v.angular() - OMEGA_EARTH)  # relative to the ground
+
     contact = h < 0
-    return f + el.SpatialForce(linear=jnp.where(contact, push * up + friction, 0.0))
+    return f + el.SpatialForce(linear=jnp.where(contact, push * up + friction, 0.0),
+                               torque=jnp.where(contact, spin, 0.0))
 
 
 def _tick_key(t, seed):

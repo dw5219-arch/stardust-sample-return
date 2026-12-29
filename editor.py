@@ -61,12 +61,21 @@ to_ecef = np.array([[np.cos(th), -np.sin(th), 0.0], [np.sin(th), np.cos(th), 0.0
 up = W.ENTRY_POS_M / np.linalg.norm(W.ENTRY_POS_M)
 side = np.cross(W.ENTRY_VEL_MPS, W.ENTRY_POS_M)
 side /= np.linalg.norm(side)
-cam, up = to_ecef @ (5.0 * side + 1.5 * up), to_ecef @ up
+up = to_ecef @ up
 
 
 east, north, local_up = np.asarray(enu_basis(lat, lon))
 target = np.asarray(geodetic_to_ecef(lat, lon, W.GROUND_ELLIPSOID_M))
 above = target + 60e3 * local_up
+
+# height measured from the landing site, high enough to clear the editor's terrain (1-3 m above our ground)
+flat = to_ecef @ side
+flat -= (flat @ local_up) * local_up
+cam = 5.0 * flat / np.linalg.norm(flat) + 4.0 * local_up
+# drawn 2 m up: the editor's terrain runs ~1.5 m above our flat ground where the nominal lands (it varies by a
+# few m across the ellipses), and the sim puts the capsule's center on the ground
+LIFT_M = 2.0
+CAPSULE = "capsule.ecef_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(LIFT_M * local_up)
 
 
 sun = np.cos(np.radians(40.0)) * (np.sin(np.radians(30.0)) * east - np.cos(np.radians(30.0)) * north) \
@@ -82,8 +91,8 @@ layout = ui.schematic(
         ui.vsplit(
             ui.viewport(
                 name="Capsule: yellow = nose, cyan = relative wind, orange = aero force",
-                pos="capsule.ecef_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(cam),
-                look_at="capsule.ecef_pos",
+                pos="capsule.ecef_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(cam + LIFT_M * local_up),
+                look_at=CAPSULE,
                 up=vec(up),
                 active=True,
                 cinematic=True,  
@@ -128,20 +137,20 @@ layout = ui.schematic(
             share=0.55,
         ),
     ),
-    ui.object_3d("capsule.ecef_pos", mesh=ui.glb("capsule.glb"), thrusters=[
+    ui.object_3d(CAPSULE, mesh=ui.glb("capsule.glb"), thrusters=[
         ui.thruster(str(GLOW), NOSE, name="wake", direction=AFT, body_frame=True,
                     effect="effects/stardust/wake.effect", extra_effects=["effects/stardust/shock_glow.effect"],
                     light=ui.thruster_light(color=(1.0, 0.55, 0.25), intensity=1000000.0, range=8.0, offset=0.6)),
         ui.thruster(str(HOT), NOSE, name="hot core", direction=AFT, body_frame=True,
                     effect="effects/stardust/hot_core.effect"),
     ]),
-    ui.vector_arrow("(1.0, 0.0, 0.0)", origin="capsule.ecef_pos", name="nose", body_frame=True, show_name=False,
+    ui.vector_arrow("(1.0, 0.0, 0.0)", origin=CAPSULE, name="nose", body_frame=True, show_name=False,
                     scale=1.2, thickness=0.15, color=ui.color(250, 204, 21)),
-    ui.vector_arrow(REL_WIND, origin="capsule.ecef_pos", name="relative wind", normalize=True, show_name=False,
+    ui.vector_arrow(REL_WIND, origin=CAPSULE, name="relative wind", normalize=True, show_name=False,
                     scale=1.2, thickness=0.15, color=ui.color(80, 200, 255)),
-    ui.vector_arrow("capsule.aero_force_ecef", origin="capsule.ecef_pos", name="aero force", normalize=True,
+    ui.vector_arrow("capsule.aero_force_ecef", origin=CAPSULE, name="aero force", normalize=True,
                     show_name=False, scale=1.2, thickness=0.15, color=ui.color(244, 114, 48)),
-    ui.line_3d("capsule.ecef_pos", line_width=2.0),
+    ui.line_3d(CAPSULE, line_width=2.0),
     coordinate=ui.coordinate(frame="ECEF", lat=TARGET_LAT_DEG, lon=round(TARGET_LON_DEG, 6), alt=W.GROUND_ELLIPSOID_M),
     terrain=el.Terrain.aerial(),
     map_overlays=[ui.map_overlay("overlays/forecast.json")],
