@@ -10,6 +10,8 @@ fired it, and a balloon launched hours before entry moved the predicted landing 
 after the capsule had already been released. The sim reproduces both (the early main once it flies the
 real drogue time and the cold switch) and explains why neither was a fault.
 
+[![The day view in the Elodin editor: entry, chutes and landing over Utah](https://img.youtube.com/vi/PLARXwo0w2I/hqdefault.jpg)](https://youtu.be/PLARXwo0w2I)
+
 ## Quick start
 
 ```bash
