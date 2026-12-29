@@ -17,7 +17,7 @@ uv sync                                          # Python 3.13 + Elodin into .ve
 uv run python -m stardust_sim.check              # 25 self-checks
 uv run python -m stardust_sim.run                # nominal flight on the balloon winds
 uv run python -m stardust_sim.run reconstruct    # the sequencer's timing vs the real chute times
-elodin editor editor.py --addr '[::]:2250'       # watch it in the Elodin editor (STARDUST_CASE=pre_entry ...)
+elodin editor editor.py --addr '[::]:2250'       # watch it in the Elodin editor (STARDUST_CASE=pre_entry, STARDUST_NIGHT=1)
 ```
 
 ```
@@ -107,7 +107,11 @@ The sim runs in an inertial frame, but terrain needs an Earth-fixed one. A displ
 `world.display`, writes Earth-fixed copies of the pose, the relative wind and the aero force, plus
 angle of attack, spin and heating. Nothing in the flight reads them back (Checks unchanged).
 
-- The sun is pinned in daylight (ASSUMPTION): the real entry was about 3 a.m. local.
+- The sun is pinned in daylight by default (ASSUMPTION), so the capsule and the ground are easy to
+  see. The real entry was at 2:56 a.m. local. `STARDUST_NIGHT=1` shows the real sky instead: the
+  editor places the sun from the clock (the run starts at the entry state's 09:56:42 UTC), which
+  puts it 56° below the horizon, with stars and city lights. The capsule and the forecast map
+  are dark in it, which is what the recovery team had.
 - The overlay sits 300 m up (the box 300 m above the terrain under it), because coarse terrain
   tiles otherwise cover it. From 60 km that shifts it by a pixel or two.
 - Rerun `uv run python -m data.make_forecast_overlay` after new campaigns. It draws the 10k

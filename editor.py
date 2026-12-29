@@ -2,14 +2,11 @@
 
     elodin editor editor.py --addr '[::]:2250'
     STARDUST_CASE=pre_entry elodin editor editor.py --addr '[::]:2250'
-
-2250 so an editor already open on 2240 doesn't block it. Rearrange the layout and save it as
-editor.kdl to make it the default. The terrain streams (Cesium World Terrain, Bing imagery), so it
-needs the network. The ellipses come from assets/overlays/forecast.json: rerun
-data/make_forecast_overlay.py after new campaigns.
+    STARDUST_NIGHT=1 elodin editor editor.py --addr '[::]:2250'
 """
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 import elodin as el
@@ -27,6 +24,8 @@ from stardust_sim.run import CASES
 
 case = os.environ.get("STARDUST_CASE", "revised")
 world, atmosphere, _ = CASES[case]
+night = os.environ.get("STARDUST_NIGHT") == "1"  # the real sky: ~3 a.m. in Utah
+entry_us = int(datetime.fromisoformat(W.ENTRY_UTC).replace(tzinfo=timezone.utc).timestamp() * 1e6)
 
 
 def vec(v):
@@ -41,6 +40,13 @@ vx, vy, vz = vel[3] + w_e * y, vel[4] - w_e * x, vel[5]
 SPEED = ((vx * vx + vy * vy + vz * vz).sqrt() / 1000.0)
 air = Expr("capsule.air_vel_ecef")
 REL_WIND = "(%s, %s, %s)" % (air[0] * -1.0, air[1] * -1.0, air[2] * -1.0)  # the air going past
+
+
+q = Expr("capsule.heating_w_cm2")
+GLOW = q / 1200.0
+HOT = (q.sqrt().sqrt() * 665.33 - 2500.0) / 1000.0
+# seen in the editor: emitter positions land mirrored in x (nose at -x), directions don't
+NOSE, AFT = (-float(V.CG_FROM_NOSE_M), 0.0, 0.0), (-1.0, 0.0, 0.0)
 
 # geocentric radius at the target, plus the ground: ~0.5 km low at entry, within 30 m below 30 km
 lat, lon = np.radians(TARGET_LAT_DEG), np.radians(TARGET_LON_DEG)
@@ -57,12 +63,12 @@ side = np.cross(W.ENTRY_VEL_MPS, W.ENTRY_POS_M)
 side /= np.linalg.norm(side)
 cam, up = to_ecef @ (5.0 * side + 1.5 * up), to_ecef @ up
 
-# forecast camera: 60 km straight above the target, north up (fov is vertical: ~50 x 110 km)
+
 east, north, local_up = np.asarray(enu_basis(lat, lon))
 target = np.asarray(geodetic_to_ecef(lat, lon, W.GROUND_ELLIPSOID_M))
 above = target + 60e3 * local_up
 
-# ASSUMPTION: daylight sun, about 40 deg up in the south-southeast; the real entry was ~3 a.m. local
+
 sun = np.cos(np.radians(40.0)) * (np.sin(np.radians(30.0)) * east - np.cos(np.radians(30.0)) * north) \
     + np.sin(np.radians(40.0)) * local_up
 
@@ -80,8 +86,8 @@ layout = ui.schematic(
                 look_at="capsule.ecef_pos",
                 up=vec(up),
                 active=True,
-                cinematic=True,  # the built-in earth only shows in this one
-                show_view_cube=True,  # the cinematic pane renders black without it
+                cinematic=True,  
+                show_view_cube=True,  
                 share=0.55,
             ),
             ui.viewport(
@@ -122,7 +128,13 @@ layout = ui.schematic(
             share=0.55,
         ),
     ),
-    ui.object_3d("capsule.ecef_pos", mesh=ui.glb("capsule.glb")),
+    ui.object_3d("capsule.ecef_pos", mesh=ui.glb("capsule.glb"), thrusters=[
+        ui.thruster(str(GLOW), NOSE, name="wake", direction=AFT, body_frame=True,
+                    effect="effects/stardust/wake.effect", extra_effects=["effects/stardust/shock_glow.effect"],
+                    light=ui.thruster_light(color=(1.0, 0.55, 0.25), intensity=1000000.0, range=8.0, offset=0.6)),
+        ui.thruster(str(HOT), NOSE, name="hot core", direction=AFT, body_frame=True,
+                    effect="effects/stardust/hot_core.effect"),
+    ]),
     ui.vector_arrow("(1.0, 0.0, 0.0)", origin="capsule.ecef_pos", name="nose", body_frame=True, show_name=False,
                     scale=1.2, thickness=0.15, color=ui.color(250, 204, 21)),
     ui.vector_arrow(REL_WIND, origin="capsule.ecef_pos", name="relative wind", normalize=True, show_name=False,
@@ -133,11 +145,12 @@ layout = ui.schematic(
     coordinate=ui.coordinate(frame="ECEF", lat=TARGET_LAT_DEG, lon=round(TARGET_LON_DEG, 6), alt=W.GROUND_ELLIPSOID_M),
     terrain=el.Terrain.aerial(),
     map_overlays=[ui.map_overlay("overlays/forecast.json")],
-    environment=ui.environment(sun=ui.sun(direction=tuple(float(c) for c in sun)), ambient=0.3, earth=ui.earth()),
+    environment=ui.environment(sun=ui.sun() if night else ui.sun(direction=tuple(float(c) for c in sun)),
+                               ambient=0.05 if night else 0.3, earth=ui.earth()),
 )
 
 with (S.override(W, **{**S.BASE_WORLD, **world}), S.override(V, **S.BASE_VEHICLE),
       S.override(A, **{**S.BASE_ATMOSPHERE, **atmosphere})):
     w, system = W.build()
     w.schematic(layout, path=str(Path(__file__).with_name("editor.kdl")))
-    w.run(system, simulation_rate=W.SIM_HZ, max_ticks=int(round(S.T_END_S * W.SIM_HZ)))
+    w.run(system, simulation_rate=W.SIM_HZ, max_ticks=int(round(S.T_END_S * W.SIM_HZ)), start_timestamp=entry_us)

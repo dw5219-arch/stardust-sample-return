@@ -105,6 +105,7 @@ without downloading the PDFs.
 | `dispersions.SIGMA_CA_FRAC` | ±3% (3σ) | Beyond ops Table 2 |
 | `dispersions.SIGMA_BARO_M` | ±730 m (3σ) | BET p. 2, treated as Gaussian |
 | `dispersions.WEAKENED_WIND_SCALE` | 0.5 | The "storm eased" truth case |
+| `editor.py` day sun | 40° up, south-southeast | For visibility; the real entry was at night. `STARDUST_NIGHT=1` uses the real sun from the entry time instead |
 | `recovery_boundary.csv` | 80 × 40 km | A declared exercise boundary, not a real one |
 | `check.RADAR_STEP_S` | 5 s | The radar's sample interval isn't published; the Fig. 9 marker gaps bunch at multiples of 5 s on our clock |
 | `check.RADAR_STEP_TOL`, `RADAR_ALT_RMS_M` | 2%, 300 m rms | Check 25 limits, set from the digitizing (1 px ≈ 80 m), not a source |
