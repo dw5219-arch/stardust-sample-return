@@ -112,11 +112,20 @@ LocatorOn = _c("locator_on")  # recovery beacon, latched on at the main
 CdA = _c("cda_m2")  # chute drag area right now, fill ramp included
 WeatherVersion = _c("weather_version")  # which forecast this run flies, see weather_version()
 LogSeq = _c("log_seq")  # logger readings taken; a gap means a dropped sample
+Ablated = _c("ablated")  # share of the CT mass loss burned off so far, ~1 after the heating
 # logger: synthetic, flagged
 AccelHi = _c("log_accel_hi", simulated="true")
 AccelLo = _c("log_accel_lo", simulated="true")
 LogPressure = _c("log_pressure", simulated="true")
 LogTemp = _c("log_temp", simulated="true")
+# editor only: earth-fixed copies for the terrain scene, nothing reads them back
+EcefPos = ty.Annotated[el.SpatialTransform, el.Component("ecef_pos", el.ComponentType.SpatialPosF64,
+                                                         metadata={"element_names": "q0,q1,q2,q3,x,y,z"})]
+AirVelEcef = _c("air_vel_ecef", (3,), "x,y,z")
+AeroForceEcef = _c("aero_force_ecef", (3,), "x,y,z")  # capsule and chutes
+AlphaDeg = _c("alpha_deg")  # total angle of attack, 0 after the drogue (3dof, attitude not flown)
+SpinDps = _c("spin_dps")  # rate about the nose
+HeatingWcm2 = _c("heating_w_cm2")  # sutton-graves at the nose
 
 
 @el.dataclass
@@ -151,6 +160,21 @@ class Sensors(el.Archetype):
     log_pressure: LogPressure = field(default_factory=lambda: jnp.float64(0.0))
     log_temp: LogTemp = field(default_factory=lambda: jnp.float64(0.0))
     log_seq: LogSeq = field(default_factory=lambda: jnp.float64(0.0))
+
+
+@el.dataclass
+class Ablation(el.Archetype):
+    ablated: Ablated = field(default_factory=lambda: jnp.float64(0.0))
+
+
+@el.dataclass
+class Display(el.Archetype):
+    ecef_pos: EcefPos = field(default_factory=lambda: el.SpatialTransform())
+    air_vel_ecef: AirVelEcef = field(default_factory=lambda: jnp.zeros(3))
+    aero_force_ecef: AeroForceEcef = field(default_factory=lambda: jnp.zeros(3))
+    alpha_deg: AlphaDeg = field(default_factory=lambda: jnp.float64(0.0))
+    spin_dps: SpinDps = field(default_factory=lambda: jnp.float64(0.0))
+    heating_w_cm2: HeatingWcm2 = field(default_factory=lambda: jnp.float64(0.0))
 
 
 def weather_version() -> float:
@@ -318,7 +342,7 @@ def transfer_moment(m_ref, r_cg_to_ref, force):
     return m_ref + jnp.cross(r_cg_to_ref, force)
 
 
-def capsule_aero(nose, omega, v_air, h, cg_side=jnp.zeros(3)):
+def capsule_aero(nose, omega, v_air, h, cg_side=jnp.zeros(3), x_cg=None):
     """force, torque about the cg, alpha"""
     speed = jnp.linalg.norm(v_air)
     v_hat = v_air / jnp.maximum(speed, 1e-9)
@@ -341,7 +365,8 @@ def capsule_aero(nose, omega, v_air, h, cg_side=jnp.zeros(3)):
     force = -qs * (ca * nose + cn * e_perp)
     m_ref = qs * V.DIAMETER_M * cm_ref * e_m
     # cg -> reference point
-    r_cg_to_ref = (V.CG_FROM_NOSE_M - V.CM_REF_X_D * V.DIAMETER_M) * nose - cg_side
+    x_cg = V.CG_FROM_NOSE_M if x_cg is None else x_cg
+    r_cg_to_ref = (x_cg - V.CM_REF_X_D * V.DIAMETER_M) * nose - cg_side
     torque = transfer_moment(m_ref, r_cg_to_ref, force)
     omega_perp = omega - jnp.dot(omega, nose) * nose
     torque = torque + qs * V.DIAMETER_M * V.DIAMETER_M / (2 * jnp.maximum(speed, 1e-9)) * V.CMQ * omega_perp
@@ -351,6 +376,12 @@ def capsule_aero(nose, omega, v_air, h, cg_side=jnp.zeros(3)):
 def stagnation_heating(h, speed):
     """sutton-graves heating at the nose (W/m^2)"""
     return V.SUTTON_GRAVES_K * jnp.sqrt(air_density(h) / V.NOSE_RADIUS_M) * speed**3
+
+
+def cg_from_nose(done):
+    """cg moves aft as the front burns off"""
+    lost = done * V.ABLATION_MASS_KG
+    return V.CG_FROM_NOSE_M + lost * (V.CG_FROM_NOSE_M - V.ABLATION_X_FROM_NOSE_M) / (V.MASS_KG - lost)
 
 def chute(phase, f):
     """parachute drag area, with the fill ramp"""
@@ -379,16 +410,14 @@ def decel_pressure(p: el.WorldPos, a: el.WorldAccel) -> tuple[DecelG, Pressure]:
     return decel_g, p_h
 
 
-@el.map
-def aero(f: el.Force, p: el.WorldPos, v: el.WorldVel, t: SimTime,
-         phase: Phase, t_deploy: DeployTime) -> el.Force:
+def aero_forces(p, v, t, phase, t_deploy, done):
     """capsule aero before the drogue, 3dof drag after, plus chutes"""
     h, _ = geodetic(p.linear())
     v_air = air_velocity(p.linear(), v.linear())
     speed = jnp.linalg.norm(v_air)
     nose = p.angular() @ jnp.array([1.0, 0.0, 0.0])
     cg_side = p.angular() @ jnp.asarray(V.CG_OFFSET_M, dtype=float)  # body -> world
-    f_capsule, m_capsule, _ = capsule_aero(nose, v.angular(), v_air, h, cg_side)
+    f_capsule, m_capsule, alpha = capsule_aero(nose, v.angular(), v_air, h, cg_side, cg_from_nose(done))
 
     rho = air_density(h)
     f_3dof = -0.5 * rho * speed * v_air * drag_coefficient(speed, h) * V.REF_AREA_M2
@@ -397,7 +426,47 @@ def aero(f: el.Force, p: el.WorldPos, v: el.WorldVel, t: SimTime,
     force = jnp.where(attitude, f_capsule, f_3dof) + f_chute
     torque = jnp.where(attitude, m_capsule, 0.0)
     flying = phase != LANDED
-    return f + el.SpatialForce(linear=force * flying, torque=torque * flying)
+    return force * flying, torque * flying, alpha
+
+
+@el.map
+def aero(f: el.Force, p: el.WorldPos, v: el.WorldVel, t: SimTime,
+         phase: Phase, t_deploy: DeployTime, done: Ablated) -> el.Force:
+    """aero and chute force on the body"""
+    force, torque, _ = aero_forces(p, v, t, phase, t_deploy, done)
+    return f + el.SpatialForce(linear=force, torque=torque)
+
+
+def to_ecef(t):
+    """rotation from our inertial frame to earth-fixed, t since the entry state"""
+    return el.Quaternion.from_axis_angle(jnp.array([0.0, 0.0, 1.0]), -(ERA0_RAD + OMEGA_EARTH[2] * t))
+
+
+@el.map
+def display(p: el.WorldPos, v: el.WorldVel, t: SimTime, phase: Phase, t_deploy: DeployTime,
+            done: Ablated) -> tuple[EcefPos, AirVelEcef, AeroForceEcef, AlphaDeg, SpinDps, HeatingWcm2]:
+    """what the editor draws: earth-fixed pose and arrows, alpha, spin, heating"""
+    r = to_ecef(t)
+    force, _, alpha = aero_forces(p, v, t, phase, t_deploy, done)
+    h, _ = geodetic(p.linear())
+    v_air = air_velocity(p.linear(), v.linear())
+    nose = p.angular() @ jnp.array([1.0, 0.0, 0.0])
+    spin = jnp.degrees(jnp.dot(v.angular(), nose))
+    heating = stagnation_heating(h, jnp.linalg.norm(v_air)) / 1e4
+    pose = el.SpatialTransform(angular=r * p.angular(), linear=r @ p.linear())
+    return pose, r @ v_air, r @ force, jnp.degrees(alpha) * (phase < DROGUE), spin, heating
+
+
+@el.map
+def ablate(p: el.WorldPos, v: el.WorldVel, phase: Phase, done: Ablated) -> tuple[Ablated, el.Inertia]:
+    """burn off the heat shield in step with the heating"""
+    h, _ = geodetic(p.linear())
+    speed = jnp.linalg.norm(air_velocity(p.linear(), v.linear()))
+    q = stagnation_heating(h, speed) * (phase < DROGUE)
+    done = done + q / V.HEAT_LOAD_J_M2 / SIM_HZ
+    mass = V.MASS_KG - done * V.ABLATION_MASS_KG
+    return done, el.SpatialInertia(mass, jnp.asarray(V.INERTIA_KGM2, dtype=float),
+                                   jnp.asarray(V.INERTIA_OFF_DIAG_KGM2, dtype=float))
 
 
 @el.map
@@ -554,6 +623,10 @@ def build() -> tuple[el.World, el.System]:
             ),
             Sequencer(),
             Sensors(),
+            Ablation(),
+            Display(ecef_pos=el.SpatialTransform(angular=to_ecef(0.0) * q0, linear=to_ecef(0.0) @ jnp.asarray(pos)),
+                    air_vel_ecef=to_ecef(0.0) @ air_velocity(jnp.asarray(pos), jnp.asarray(vel)),
+                    spin_dps=jnp.float64(np.degrees(spin @ nose))),
         ],
         name="capsule"
     )
@@ -562,9 +635,11 @@ def build() -> tuple[el.World, el.System]:
         clock
         | el.six_dof(sys=systems, integrator=el.Integrator.Rk4)
         | decel_pressure
+        | ablate
         | switches
         | logger
         | _sequencer
+        | display
     )
     return w, system
 
@@ -603,4 +678,6 @@ def run(t_end_s: float):
                        "capsule.locator_on",
                        "capsule.cda_m2",
                        "capsule.weather_version",
+                       "capsule.ablated",
+                       "capsule.inertia",
                        ],)

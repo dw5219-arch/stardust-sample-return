@@ -4,64 +4,101 @@
     STARDUST_CASE=pre_entry elodin editor editor.py --addr '[::]:2250'
 
 2250 so an editor already open on 2240 doesn't block it. Rearrange the layout and save it as
-editor.kdl to make it the default.
+editor.kdl to make it the default. The terrain streams (Cesium World Terrain, Bing imagery), so it
+needs the network. The ellipses come from assets/overlays/forecast.json: rerun
+data/make_forecast_overlay.py after new campaigns.
 """
 
 import os
 from pathlib import Path
 
+import elodin as el
 import numpy as np
 from elodin import ui
+from elodin.geodesy import enu_basis, geodetic_to_ecef
 from elodin.ui.expr import Expr
 
 from stardust_sim import atmosphere as A
 from stardust_sim import scenario as S
 from stardust_sim import vehicle as V
 from stardust_sim import world as W
-from stardust_sim.check import TARGET_LAT_DEG
+from stardust_sim.check import TARGET_LAT_DEG, TARGET_LON_DEG
 from stardust_sim.run import CASES
 
 case = os.environ.get("STARDUST_CASE", "revised")
 world, atmosphere, _ = CASES[case]
+
+
+def vec(v):
+    return "(%.4f, %.4f, %.4f)" % tuple(v)
+
 
 # Expr brackets every operation; the editor has no operator precedence
 pos, vel = Expr("capsule.world_pos"), Expr("capsule.world_vel")
 x, y, z = pos[4], pos[5], pos[6]
 w_e = "%.12f" % float(W.OMEGA_EARTH[2])
 vx, vy, vz = vel[3] + w_e * y, vel[4] - w_e * x, vel[5]
-GROUND_VEL = "(%s, %s, %s)" % (vx, vy, vz)
 SPEED = ((vx * vx + vy * vy + vz * vz).sqrt() / 1000.0)
+air = Expr("capsule.air_vel_ecef")
+REL_WIND = "(%s, %s, %s)" % (air[0] * -1.0, air[1] * -1.0, air[2] * -1.0)  # the air going past
 
 # geocentric radius at the target, plus the ground: ~0.5 km low at entry, within 30 m below 30 km
-lat = np.radians(TARGET_LAT_DEG)
+lat, lon = np.radians(TARGET_LAT_DEG), np.radians(TARGET_LON_DEG)
 a, b = W.WGS84_A_M, W.WGS84_B_M
 r_target = np.sqrt(((a * a * np.cos(lat)) ** 2 + (b * b * np.sin(lat)) ** 2)
                    / ((a * np.cos(lat)) ** 2 + (b * np.sin(lat)) ** 2))
 HEIGHT = ((x * x + y * y + z * z).sqrt() - "%.1f" % (r_target + W.GROUND_ELLIPSOID_M)) / 1000.0
 
+# side camera, worked out in our inertial frame and turned earth-fixed at the entry
+th = -W.ERA0_RAD
+to_ecef = np.array([[np.cos(th), -np.sin(th), 0.0], [np.sin(th), np.cos(th), 0.0], [0.0, 0.0, 1.0]])
 up = W.ENTRY_POS_M / np.linalg.norm(W.ENTRY_POS_M)
 side = np.cross(W.ENTRY_VEL_MPS, W.ENTRY_POS_M)
 side /= np.linalg.norm(side)
-cam = 5.0 * side + 1.5 * up
+cam, up = to_ecef @ (5.0 * side + 1.5 * up), to_ecef @ up
+
+# forecast camera: 60 km straight above the target, north up (fov is vertical: ~50 x 110 km)
+east, north, local_up = np.asarray(enu_basis(lat, lon))
+target = np.asarray(geodetic_to_ecef(lat, lon, W.GROUND_ELLIPSOID_M))
+above = target + 60e3 * local_up
+
+# ASSUMPTION: daylight sun, about 40 deg up in the south-southeast; the real entry was ~3 a.m. local
+sun = np.cos(np.radians(40.0)) * (np.sin(np.radians(30.0)) * east - np.cos(np.radians(30.0)) * north) \
+    + np.sin(np.radians(40.0)) * local_up
+
+
+def graph(eql, name, **kw):
+    return ui.graph(eql, name=name, colors=["white"], **kw)
+
 
 layout = ui.schematic(
     ui.hsplit(
         ui.vsplit(
             ui.viewport(
-                name="Capsule: white = nose, orange = ground velocity",
-                pos="capsule.world_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(cam),
-                look_at="capsule.world_pos",
-                up="(%.4f, %.4f, %.4f)" % tuple(up),
-                show_view_cube=False,  # its compass assumes a local frame, ours is earth-centered
-                share=0.7,
+                name="Capsule: yellow = nose, cyan = relative wind, orange = aero force",
+                pos="capsule.ecef_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(cam),
+                look_at="capsule.ecef_pos",
+                up=vec(up),
+                active=True,
+                cinematic=True,  # the built-in earth only shows in this one
+                show_view_cube=True,  # the cinematic pane renders black without it
+                share=0.55,
             ),
-            ui.graph("capsule.drogue_s_left, capsule.main_s_left", name="Timers left (s): drogue, main", share=0.3),
+            ui.viewport(
+                name="Ground forecast: tan = pre-entry, blue = revised, cyan box = recovery area",
+                pos="(0,0,0,1, %.1f,%.1f,%.1f)" % tuple(above),
+                look_at="(0,0,0,1, %.1f,%.1f,%.1f)" % tuple(target),
+                up=vec(north),
+                show_view_cube=False,
+                share=0.45,
+            ),
             share=0.45,
         ),
         ui.vsplit(
             ui.hsplit(
-                ui.graph(str(HEIGHT), name="Height above ground (km)", colors=["white"]),
-                ui.graph(str(SPEED), name="Ground speed (km/s)", colors=["white"]),
+                graph(str(HEIGHT), "Height above ground (km), entry runs off the top",
+                      auto_y_range=False, y_min=0.0, y_max=40.0),
+                graph(str(SPEED), "Ground speed (km/s)"),
             ),
             ui.hsplit(
                 ui.graph("capsule.decel_g, capsule.log_accel_hi, capsule.log_accel_lo",
@@ -70,19 +107,33 @@ layout = ui.schematic(
                          name="Pressure (kPa): outside, baroswitch port"),
             ),
             ui.hsplit(
+                graph("capsule.alpha_deg", "Angle of attack (deg), until the drogue"),
+                graph("capsule.spin_dps / 6.0", "Spin rate (rpm)"),
+            ),
+            ui.hsplit(
+                graph("capsule.heating_w_cm2", "Nose heating (W/cm^2)"),
+                graph("capsule.cda_m2", "Chute drag area (m^2)"),
+            ),
+            ui.hsplit(
                 ui.graph("capsule.phase, capsule.gsw_closed, capsule.baro_closed, capsule.locator_on",
                          name="Phase 0-5, g-switch, baroswitch, locator", auto_y_range=False, y_min=-0.3, y_max=5.3),
-                ui.graph("capsule.cda_m2", name="Chute drag area (m^2)", colors=["white"]),
+                ui.graph("capsule.drogue_s_left, capsule.main_s_left", name="Timers left (s): drogue, main"),
             ),
             share=0.55,
         ),
     ),
-    ui.object_3d("capsule.world_pos", mesh=ui.glb("capsule.glb")),
-    ui.vector_arrow("(1.0, 0.0, 0.0)", origin="capsule.world_pos", name="nose", body_frame=True, show_name=False,
-                    scale=1.2, thickness=0.15, color=ui.color(230, 230, 230)),
-    ui.vector_arrow(GROUND_VEL, origin="capsule.world_pos", name="ground velocity", normalize=True, show_name=False,
-                    scale=1.2, thickness=0.15, color=ui.color(244, 114, 48)),
-    ui.line_3d("capsule.world_pos", line_width=2.0),
+    ui.object_3d("capsule.ecef_pos", mesh=ui.glb("capsule.glb")),
+    ui.vector_arrow("(1.0, 0.0, 0.0)", origin="capsule.ecef_pos", name="nose", body_frame=True, show_name=False,
+                    scale=1.2, thickness=0.15, color=ui.color(250, 204, 21)),
+    ui.vector_arrow(REL_WIND, origin="capsule.ecef_pos", name="relative wind", normalize=True, show_name=False,
+                    scale=1.2, thickness=0.15, color=ui.color(80, 200, 255)),
+    ui.vector_arrow("capsule.aero_force_ecef", origin="capsule.ecef_pos", name="aero force", normalize=True,
+                    show_name=False, scale=1.2, thickness=0.15, color=ui.color(244, 114, 48)),
+    ui.line_3d("capsule.ecef_pos", line_width=2.0),
+    coordinate=ui.coordinate(frame="ECEF", lat=TARGET_LAT_DEG, lon=round(TARGET_LON_DEG, 6), alt=W.GROUND_ELLIPSOID_M),
+    terrain=el.Terrain.aerial(),
+    map_overlays=[ui.map_overlay("overlays/forecast.json")],
+    environment=ui.environment(sun=ui.sun(direction=tuple(float(c) for c in sun)), ambient=0.3, earth=ui.earth()),
 )
 
 with (S.override(W, **{**S.BASE_WORLD, **world}), S.override(V, **S.BASE_VEHICLE),

@@ -1,0 +1,35 @@
+# 2000 Latin-hypercube samples, the weakened truth: the storm at half strength, on its own seed.
+# Every z is a standard normal: dispersions.py multiplies it by that input's sigma.
+# profile_seed picks the wind/density height profiles.
+[monte_carlo]
+n_samples = 2000
+seed = 13
+method = "lhs"
+
+[monte_carlo.variables]
+case = { dist = "fixed", value = "weakened" }
+profile_seed = { dist = "uniform", min = 0, max = 1000000000 }
+z_fpa = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cda_drogue = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cda_main = { dist = "normal", mean = 0.0, std = 1.0 }
+z_baro = { dist = "normal", mean = 0.0, std = 1.0 }
+z_g_trip = { dist = "normal", mean = 0.0, std = 1.0 }
+z_drogue_timer = { dist = "normal", mean = 0.0, std = 1.0 }
+z_main_timer = { dist = "normal", mean = 0.0, std = 1.0 }
+z_ca = { dist = "normal", mean = 0.0, std = 1.0 }
+z_pointing_x = { dist = "normal", mean = 0.0, std = 1.0 }
+z_pointing_y = { dist = "normal", mean = 0.0, std = 1.0 }
+z_tipoff_x = { dist = "normal", mean = 0.0, std = 1.0 }
+z_tipoff_y = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cg_y = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cg_z = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cg_axial = { dist = "normal", mean = 0.0, std = 1.0 }
+z_ixx = { dist = "normal", mean = 0.0, std = 1.0 }
+z_iyy = { dist = "normal", mean = 0.0, std = 1.0 }
+z_izz = { dist = "normal", mean = 0.0, std = 1.0 }
+z_ixy = { dist = "normal", mean = 0.0, std = 1.0 }
+z_ixz = { dist = "normal", mean = 0.0, std = 1.0 }
+z_iyz = { dist = "normal", mean = 0.0, std = 1.0 }
+z_roll_rate = { dist = "normal", mean = 0.0, std = 1.0 }
+z_cmq = { dist = "normal", mean = 0.0, std = 1.0 }
+z_ablation = { dist = "normal", mean = 0.0, std = 1.0 }

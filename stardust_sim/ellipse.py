@@ -37,7 +37,7 @@ OPS = {
 }
 OPS_AREA_REDUCTION = 0.64
 
-DEFAULT_CAMPAIGNS = {"pre_entry": "pre_entry_table2", "revised": "revised_table2"}
+DEFAULT_CAMPAIGNS = {"pre_entry": "pre_entry_10k", "revised": "revised_10k"}  # paired: same seeds
 
 
 def load(name: str) -> tuple[pl.DataFrame, int]:
@@ -71,6 +71,25 @@ def counts(df: pl.DataFrame, n_planned: int) -> dict:
         "passed": int((~g_bad & ~mach_bad & ~att_bad).sum()),
         "landed": landed.height,
     }
+
+
+def landed_runs(name: str) -> pl.DataFrame:
+    """run_id and landing of every run that finished and landed"""
+    df = pl.read_csv(OUT / name / "results.csv", infer_schema_length=None)
+    return df.filter((pl.col("status") == "ok") & pl.col("landed").fill_null(False)).select(["run_id", "e_km", "n_km"])
+
+
+def paired_landings(a: str, b: str) -> tuple[np.ndarray, np.ndarray]:
+    """two campaigns on the same seeds, row k is the same run in both"""
+    j = landed_runs(a).join(landed_runs(b), on="run_id", suffix="_b")
+    return j.select(["e_km", "n_km"]).to_numpy(), j.select(["e_km_b", "n_km_b"]).to_numpy()
+
+
+def mean_ci(x: np.ndarray, z: float = 1.96) -> tuple[float, float, float]:
+    """mean and its 95% interval"""
+    m = float(np.mean(x))
+    half = z * float(np.std(x, ddof=1)) / np.sqrt(len(x))
+    return m, m - half, m + half
 
 
 def fit_ellipse(xy: np.ndarray, k: float = K99) -> dict:
@@ -193,14 +212,19 @@ def analyze(name: str, rng: np.random.Generator, bearing: float) -> dict | None:
     real = east_north_km(REAL_LAT_DEG, REAL_LON_DEG, TARGET_LAT_DEG, TARGET_LON_DEG)
     d_real = float(mahalanobis(np.array(real), fit)[0])
 
-    print(f"  center {mu_e:+.2f} E {mu_n:+.2f} N, {miss:.2f} km at {np.degrees(np.arctan2(mu_e, mu_n)) % 360:.0f} deg")
+    _, e_lo, e_hi = mean_ci(xy[:, 0])
+    _, n_lo, n_hi = mean_ci(xy[:, 1])
+    print(f"  center {mu_e:+.2f} E ({e_lo:+.2f} to {e_hi:+.2f}) {mu_n:+.2f} N ({n_lo:+.2f} to {n_hi:+.2f}), "
+          f"{miss:.2f} km at {np.degrees(np.arctan2(mu_e, mu_n)) % 360:.0f} deg")
     print(f"  99% ellipse {fit['major_km']:.1f} x {fit['minor_km']:.1f} km, {fit['area_km2']:.0f} km^2 "
           f"(bootstrap {boot['major_km'][0]:.1f}-{boot['major_km'][1]:.1f} x "
           f"{boot['minor_km'][0]:.1f}-{boot['minor_km'][1]:.1f})")
     print(f"  long axis {fit['major_bearing_deg']:.0f} deg, "
           f"{_angle_between(fit['major_bearing_deg'], bearing):.0f} off the track")
     print(f"  downrange {2 * K99 * np.sqrt(cov_t[0, 0]):.1f} km, crossrange {2 * K99 * np.sqrt(cov_t[1, 1]):.1f} km")
-    print(f"  {inside:.1%} inside, k for 99% {k_emp:.3f} (gaussian {K99:.3f})")
+    hits = int(np.sum(mahalanobis(xy, fit) <= fit["k"]))
+    c_lo, c_hi = wilson(hits, len(xy))
+    print(f"  {inside:.1%} inside ({c_lo:.1%}-{c_hi:.1%}), k for 99% {k_emp:.3f} (gaussian {K99:.3f})")
     print(f"  real landing d {d_real:.2f} -> {'inside' if d_real <= K99 else 'OUTSIDE'}")
 
     n = tally["landed"]
@@ -248,6 +272,39 @@ def compare(found: dict) -> None:
         print(f"  area cut pre_entry -> revised: ours {ours:.0%}, ops {OPS_AREA_REDUCTION:.0%}")
 
 
+def paired_report(a: str, b: str, rng: np.random.Generator, n: int = BOOTSTRAP_N) -> dict | None:
+    """what changed from a to b, run by run, with 95% intervals"""
+    if not all((OUT / f / "results.csv").exists() for f in (a, b)):
+        return None
+    pa, pb = (pl.read_csv(OUT / f / "plan.csv").drop("param.case") for f in (a, b))
+    if not pa.equals(pb):
+        print(f"\n{a} and {b} weren't flown on the same seeds, no paired report")
+        return None
+    xa, xb = paired_landings(a, b)
+    if len(xa) < 3:
+        return None
+    d = xb - xa
+    m_e, e_lo, e_hi = mean_ci(d[:, 0])
+    m_n, n_lo, n_hi = mean_ci(d[:, 1])
+    size = np.hypot(d[:, 0], d[:, 1])
+    print(f"\npaired {a} -> {b}, {len(d)} runs that landed in both")
+    print(f"  mean shift {m_e:+.3f} E ({e_lo:+.3f} to {e_hi:+.3f}), {m_n:+.3f} N ({n_lo:+.3f} to {n_hi:+.3f}) km, "
+          f"{np.hypot(m_e, m_n):.2f} km at {np.degrees(np.arctan2(m_e, m_n)) % 360:.0f} deg")
+    print(f"  one run moves {np.median(size):.2f} km (median), 95% of runs {np.percentile(size, 2.5):.2f}-"
+          f"{np.percentile(size, 97.5):.2f} km")
+
+    # area cut: resample runs, the same picks in both campaigns
+    cut = 1 - fit_ellipse(xb)["area_km2"] / fit_ellipse(xa)["area_km2"]
+    picks = rng.integers(0, len(d), size=(n, len(d)))
+    paired_cuts = [1 - fit_ellipse(xb[p])["area_km2"] / fit_ellipse(xa[p])["area_km2"] for p in picks]
+    other = rng.integers(0, len(d), size=(n, len(d)))
+    loose_cuts = [1 - fit_ellipse(xb[q])["area_km2"] / fit_ellipse(xa[p])["area_km2"] for p, q in zip(picks, other)]
+    lo, hi = np.percentile(paired_cuts, [2.5, 97.5])
+    u_lo, u_hi = np.percentile(loose_cuts, [2.5, 97.5])
+    print(f"  99% area cut {cut:.1%} ({lo:.1%}-{hi:.1%} paired, {u_lo:.1%}-{u_hi:.1%} if the seeds weren't shared)")
+    return {"shift": (m_e, m_n), "cut": cut, "cut_ci": (lo, hi), "loose_ci": (u_lo, u_hi)}
+
+
 def self_test(rng: np.random.Generator) -> None:
     """known-answer test"""
     z = rng.standard_normal((20_000, 2))
@@ -262,6 +319,16 @@ def self_test(rng: np.random.Generator) -> None:
           and abs(k_emp - K99) < 0.05 and np.allclose(slopes, [2.0, 0.0], atol=1e-9))
     print(f"self-test {'ok' if ok else 'FAIL'}: {fit['major_km']:.2f} x {fit['minor_km']:.2f} km at "
           f"{fit['major_bearing_deg']:.1f} deg (expect 12.14 x 6.07 at 30)")
+
+    # the same runs shifted by (1, 2) km plus a little noise: the interval holds the shift
+    a = xy[:2000]
+    b = a + np.array([1.0, 2.0]) + 0.1 * rng.standard_normal(a.shape)
+    m_e, e_lo, e_hi = mean_ci(b[:, 0] - a[:, 0])
+    m_n, n_lo, n_hi = mean_ci(b[:, 1] - a[:, 1])
+    loose = 2 * 1.96 * np.sqrt((np.var(a[:, 0], ddof=1) + np.var(b[:, 0], ddof=1)) / len(a))  # two separate clouds
+    ok = e_lo < 1.0 < e_hi and n_lo < 2.0 < n_hi and (e_hi - e_lo) < 0.2 * loose
+    print(f"paired self-test {'ok' if ok else 'FAIL'}: shift {m_e:.3f}, {m_n:.3f} (expect 1, 2), "
+          f"interval {e_hi - e_lo:.3f} km vs {loose:.3f} unpaired")
 
 
 if __name__ == "__main__":
@@ -279,3 +346,5 @@ if __name__ == "__main__":
             found[case] = result
     if found:
         compare(found)
+    if {"pre_entry", "revised"} <= campaigns.keys():
+        paired_report(campaigns["pre_entry"], campaigns["revised"], rng)

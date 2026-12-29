@@ -45,6 +45,8 @@ SIGMA_CG_RADIAL_M = 0.254e-3 / 3  # ASSUMPTION: Table 2's one radial number appl
 SIGMA_CG_AXIAL_M = 0.254e-3 / 3
 SIGMA_INERTIA_FRAC = (0.02 / 3, 0.05 / 3, 0.05 / 3)  # Ixx, Iyy, Izz
 SIGMA_PRODUCT_KGM2 = 0.003 / 3
+SIGMA_ABLATION_FRAC = 0.10 / 3  # Ref 5 Table 2, ablation mass 3 sigma
+SIGMA_CMQ = 0.15 / 3  # Ref 5 Table 2, pitch/yaw damping 3 sigma, around our fitted nominal
 # uniform: half widths (Table 2)
 CDA_HALF_FRAC = 0.10  # drag area x (1 +- 0.10)
 G_TRIP_HALF_FRAC = 0.10  # g-switch level x (1 +- 0.10)
@@ -54,7 +56,10 @@ TIMER_HALF_S = 0.05  # timers +- 0.05 s
 BASE_SCALARS = ("fpa", "cda_drogue", "cda_main", "baro", "g_trip", "drogue_timer", "main_timer", "ca")
 ATTITUDE = ("pointing_x", "pointing_y", "tipoff_x", "tipoff_y")  # own stream so old seeds keep their weather
 MASS = ("cg_y", "cg_z", "cg_axial", "ixx", "iyy", "izz", "ixy", "ixz", "iyz", "roll_rate")  # own stream too
-SCALARS = BASE_SCALARS + ATTITUDE + MASS
+DAMPING = ("cmq",)
+ABLATION = ("ablation",)
+SCALARS = BASE_SCALARS + ATTITUDE + MASS + DAMPING + ABLATION
+
 
 DENSITY_TOP_M = 140_000.0
 DENSITY_STEP_M = 500.0
@@ -70,7 +75,8 @@ WEAKENED_WIND_SCALE = 0.5  # ASSUMPTION
 # nominals captured at import
 _NOMINAL = {name: getattr(V, name) for name in
             ("CDA_DROGUE_M2", "CDA_MAIN_M2", "G_TRIP_G", "DROGUE_TIMER_S", "MAIN_TIMER_S",
-             "INERTIA_KGM2", "INERTIA_OFF_DIAG_KGM2", "CG_OFFSET_M", "CG_FROM_NOSE_M", "SPIN_RAD_S")}
+             "INERTIA_KGM2", "INERTIA_OFF_DIAG_KGM2", "CG_OFFSET_M", "CG_FROM_NOSE_M", "SPIN_RAD_S", "CMQ",
+             "ABLATION_MASS_KG")}
 _NOMINAL_TEMP_C = V.AVIONICS_TEMP_C
 
 
@@ -182,6 +188,10 @@ def sample(seed: int, case: str, z: dict | None = None, length_m: float = CORREL
     z_used.update({name: float(rng_att.standard_normal()) for name in ATTITUDE})
     rng_mass = np.random.default_rng([seed, 3])
     z_used.update({name: float(rng_mass.standard_normal()) for name in MASS})
+    rng_damp = np.random.default_rng([seed, 4])
+    z_used.update({name: float(rng_damp.standard_normal()) for name in DAMPING})
+    rng_abl = np.random.default_rng([seed, 5])
+    z_used.update({name: float(rng_abl.standard_normal()) for name in ABLATION})
     if z:
         unknown = set(z) - set(SCALARS)
         if unknown:
@@ -215,6 +225,8 @@ def sample(seed: int, case: str, z: dict | None = None, length_m: float = CORREL
     vehicle["CG_OFFSET_M"] = (x0, y0 + z_used["cg_y"] * SIGMA_CG_RADIAL_M, z0 + z_used["cg_z"] * SIGMA_CG_RADIAL_M)
     vehicle["CG_FROM_NOSE_M"] = _NOMINAL["CG_FROM_NOSE_M"] + z_used["cg_axial"] * SIGMA_CG_AXIAL_M
     vehicle["SPIN_RAD_S"] = _NOMINAL["SPIN_RAD_S"] + z_used["roll_rate"] * SIGMA_ROLL_RAD_S
+    vehicle["CMQ"] = _NOMINAL["CMQ"] + z_used["cmq"] * SIGMA_CMQ
+    vehicle["ABLATION_MASS_KG"] = _NOMINAL["ABLATION_MASS_KG"] * (1.0 + z_used["ablation"] * SIGMA_ABLATION_FRAC)
     if case == "pre_entry":
         table = wind_table(rng, length_m)
         atmosphere = {"WIND_TABLES": {**A.WIND_TABLES, "mc": table}, "WIND_TABLE": "mc"}

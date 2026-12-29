@@ -26,9 +26,9 @@ REAL = {"peak_g": 32.89, "drogue_t": REAL_DROGUE_S, "drogue_km": 31.03, "drogue_
 
 # case: (world settings, atmosphere settings, campaign folder)
 CASES = {
-    "revised": ({}, {}, "revised_table2"),
-    "pre_entry": ({}, {"WIND_TABLE": "gram_nominal"}, "pre_entry_table2"),
-    "weakened": ({"WIND_SCALE": 0.5}, {}, "truth_weakened_table2"),
+    "revised": ({}, {}, "revised_10k"),
+    "pre_entry": ({}, {"WIND_TABLE": "gram_nominal"}, "pre_entry_10k"),
+    "weakened": ({"WIND_SCALE": 0.5}, {}, "truth_weakened_2k"),
     "reconstruct": ({"FORCED_DROGUE_S": REAL_DROGUE_S - CLOCK_OFFSET_S,
                      "FORCED_MAIN_S": REAL_MAIN_S - CLOCK_OFFSET_S}, {}, None),
 }

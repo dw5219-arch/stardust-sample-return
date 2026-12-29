@@ -20,9 +20,10 @@ ROOT = pathlib.Path(__file__).parent.parent
 OUT = ROOT / "out" / "forecast"
 BOUNDARY = ROOT / "data" / "recovery_boundary.csv"  # ASSUMPTION: 80 x 40 km along the track, on the target
 
-FORECASTS = {"pre-entry": "pre_entry_table2", "revised": "revised_table2"}  # search areas: before / after the balloon
-TRUTHS = {"storm": "truth_storm_table2", "weakened": "truth_weakened_table2"}
+FORECASTS = {"pre-entry": "pre_entry_10k", "revised": "revised_10k"}  # search areas: before / after the balloon
+TRUTHS = {"storm": "truth_storm_2k", "weakened": "truth_weakened_2k"}
 CONFIDENCES = (0.5, 0.9, 0.99)
+BOOT_N = 1000  # resamples for the area intervals
 
 
 def load_polygon(path: pathlib.Path) -> np.ndarray:
@@ -101,11 +102,37 @@ def area_at_same_confidence_as(poly: np.ndarray, fit: dict, xy: np.ndarray) -> t
     return p, polygon_area_km2(poly), ellipse_area_km2(fit, k)
 
 
+def boot_area(forecast: np.ndarray, truth: np.ndarray, p: float, rng: np.random.Generator) -> tuple[float, float]:
+    """95% interval on the area that holds share p, resampling both clouds"""
+    areas = []
+    for _ in range(BOOT_N):
+        fit = E.fit_ellipse(forecast[rng.integers(0, len(forecast), len(forecast))])
+        areas.append(area_at_confidence(fit, truth[rng.integers(0, len(truth), len(truth))], p)[1])
+    lo, hi = np.percentile(areas, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def boot_ratio(pre: np.ndarray, rev: np.ndarray, truth: np.ndarray, p: float, paired: bool,
+               rng: np.random.Generator) -> tuple[float, float]:
+    """95% interval on pre-entry / revised area; paired runs get the same picks"""
+    ratios = []
+    for _ in range(BOOT_N):
+        i = rng.integers(0, len(pre), len(pre))
+        j = i if paired else rng.integers(0, len(rev), len(rev))
+        t = truth[rng.integers(0, len(truth), len(truth))]
+        a_pre = area_at_confidence(E.fit_ellipse(pre[i]), t, p)[1]
+        ratios.append(a_pre / area_at_confidence(E.fit_ellipse(rev[j]), t, p)[1])
+    lo, hi = np.percentile(ratios, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
 def story() -> list[str]:
     """the delayed-weather story + map"""
     real = real_landing()
+    rng = np.random.default_rng(1)
     boundary = load_polygon(BOUNDARY)
-    fits = {name: E.fit_ellipse(xy) for name, folder in FORECASTS.items() if (xy := landings(folder)) is not None}
+    clouds = {name: xy for name, folder in FORECASTS.items() if (xy := landings(folder)) is not None}
+    fits = {name: E.fit_ellipse(xy) for name, xy in clouds.items()}
     truths = {name: xy for name, folder in TRUTHS.items() if (xy := landings(folder)) is not None}
     lines = ["recovery: search areas before and after the balloon", ""]
     release, search = F.current(F.RELEASE_S), F.current(F.SEARCH_S)
@@ -136,24 +163,35 @@ def story() -> list[str]:
                      f"{f'd {d_real:.2f} ' + ('in' if d_real <= fit['k'] else 'OUT'):>20}")
     lines.append("")
 
-    lines.append("km^2 to hold p of the truth")
+    lines.append("km^2 to hold p of the truth (95% interval)")
     for t_name, xy in truths.items():
-        row = f"  {t_name + ' truth':<16}"
+        lines.append(f"  {t_name} truth")
         for p in CONFIDENCES:
-            cells = "  ".join(f"{name} {area_at_confidence(fit, xy, p)[1]:6.0f}" for name, fit in fits.items())
-            row += f"   p={p:.0%}: {cells}"
-        lines.append(row)
+            cells = "".join(f"{name:>12} {area_at_confidence(fit, xy, p)[1]:6.0f} ({{:.0f}}-{{:.0f}})"
+                            .format(*boot_area(clouds[name], xy, p, rng)) for name, fit in fits.items())
+            lines.append(f"    p={p:.0%}{cells}")
     if fits:
         cells = "  ".join(f"{name} {ellipse_area_km2(fit, float(E.mahalanobis(real, fit)[0])):6.0f}"
                           for name, fit in fits.items())
         lines.append(f"  {'real landing':<16}   {cells}")
     if {"pre-entry", "revised"} <= fits.keys():
         lines.append("")
-        lines.append("pre-entry / revised area (above 1: balloon helped)")
+        pre_plan, rev_plan = (pl.read_csv(E.OUT / FORECASTS[n] / "plan.csv").drop("param.case")
+                              for n in ("pre-entry", "revised"))
+        paired = pre_plan.equals(rev_plan)
+        if paired:
+            pre, rev = E.paired_landings(FORECASTS["pre-entry"], FORECASTS["revised"])
+        else:
+            pre, rev = clouds["pre-entry"], clouds["revised"]
+        lines.append(f"pre-entry / revised area (above 1: balloon helped), 95% interval, "
+                     f"{'paired runs' if paired else 'not paired'}")
         for t_name, xy in truths.items():
-            ratios = ", ".join(f"p={p:.0%}: x{area_at_confidence(fits['pre-entry'], xy, p)[1] / area_at_confidence(fits['revised'], xy, p)[1]:.2f}"
-                               for p in CONFIDENCES)
-            lines.append(f"  {t_name + ' truth':<16}{ratios}")
+            cells = []
+            for p in CONFIDENCES:
+                r = area_at_confidence(fits["pre-entry"], xy, p)[1] / area_at_confidence(fits["revised"], xy, p)[1]
+                lo, hi = boot_ratio(pre, rev, xy, p, paired, rng)
+                cells.append(f"p={p:.0%}: x{r:.2f} ({lo:.2f}-{hi:.2f})")
+            lines.append(f"  {t_name + ' truth':<16}{', '.join(cells)}")
         a_pre = ellipse_area_km2(fits["pre-entry"], float(E.mahalanobis(real, fits["pre-entry"])[0]))
         a_rev = ellipse_area_km2(fits["revised"], float(E.mahalanobis(real, fits["revised"])[0]))
         lines.append(f"  {'real landing':<16}x{a_pre / a_rev:.2f}")

@@ -1,4 +1,4 @@
-"""self-check, checks 1-23
+"""self-check, checks 1-25
 
     uv run python -m stardust_sim.check
 """
@@ -21,7 +21,6 @@ from .vehicle import (
     KN_CONTINUUM,
     KN_FREE_MOLECULAR,
     MAIN_TIMER_S,
-    MASS_KG,
     DEBOUNCE_N,
     P_TRIP_PA,
     AVIONICS_TEMP_C,
@@ -99,6 +98,7 @@ def check(t_end_s: float = 1500.0) -> None:
     phase_all = col("phase")
     clock_all = col("sim_time")
     alt_all = np.asarray(geodetic(pos_all)[0])  # above the WGS 84 ellipsoid, like the sim
+    mass_all = col("inertia")[:, 6]  # falls as the heat shield ablates
 
     # split at touchdown
     on_ground = phase_all == LANDED
@@ -120,6 +120,7 @@ def check(t_end_s: float = 1500.0) -> None:
     v = np.linalg.norm(vel_air_all[flight], axis=1)  # speed through the air, every row
     v_ground = np.linalg.norm(vel_ground_all[flight], axis=1)  # speed over the ground, every row
     alt = alt_all[flight]
+    mass = mass_all[flight]
 
     print(f"{t_end_s:.0f} s at {SIM_HZ:.0f} Hz, touchdown at {clock_all[k_land]:.1f} s")
 
@@ -138,7 +139,7 @@ def check(t_end_s: float = 1500.0) -> None:
     a_drag = np.linalg.norm(a_total - a_gravity, axis=1)
     rho = np.asarray(air_density(alt))
     cda = np.asarray(drag_coefficient(v, alt)) * REF_AREA_M2 + np.asarray(chute(phase, np.asarray(fill(clock, t_deploy))))
-    a_expected = 0.5 * rho * v**2 * cda / MASS_KG
+    a_expected = 0.5 * rho * v**2 * cda / mass
     # skip rows next to a phase change
     steady = np.zeros(len(phase), dtype=bool)
     steady[1:-1] = (phase[1:-1] == phase[:-2]) & (phase[1:-1] == phase[2:])
@@ -155,7 +156,7 @@ def check(t_end_s: float = 1500.0) -> None:
 
     # check 4: drag balances weight at touchdown
     g_local = float(np.linalg.norm(gravity_accel(pos[-1])))
-    v_term = np.sqrt(2 * MASS_KG * g_local / (rho[-1] * cda[-1]))
+    v_term = np.sqrt(2 * mass[-1] * g_local / (rho[-1] * cda[-1]))
     off = v[-1] / v_term - 1
     print(f"check 4 {tag(abs(off) < 0.05)} touchdown {v[-1]:.2f} m/s vs terminal {v_term:.2f}")
 
@@ -214,7 +215,7 @@ def check(t_end_s: float = 1500.0) -> None:
     check_atmosphere()
     check_ellipsoid(vel_ground_all)  # primer's speeds are Earth-fixed
     check_gravity()
-    check_drogue_descent(alt, v, k_drogue, k_main)
+    check_drogue_descent(alt - GEOID_N_M, clock, k_drogue, k_main)
     check_landing(pos_all[k_land], clock_all[k_land])
     check_spk_track()
     check_fpa_sensitivity()
@@ -226,6 +227,8 @@ def check(t_end_s: float = 1500.0) -> None:
     check_sequencer_branches()
     check_forecast_tags()
     check_sensors()
+    check_ablation(col("ablated"), mass_all, clock_all, phase_all, alt_all, np.linalg.norm(vel_air_all, axis=1))
+    check_radar_track()
 
 
 def check_transition() -> None:
@@ -328,21 +331,18 @@ def check_gravity() -> None:
 REAL_DROGUE_MSL_M = 31_030.0
 REAL_MAIN_MSL_M = 3_428.0
 REAL_DROGUE_TO_MAIN_S = 331.3
-FORECAST_H_M = 4_228.0
-FORECAST_SPEED_MPS = 41.4
 
 
-def check_drogue_descent(alt: np.ndarray, v: np.ndarray, k_drogue: int, k_main: int) -> None:
-    """check 12: drogue descent vs forecast"""
-    drogue = slice(k_drogue, k_main)
-    h_up, v_up = alt[drogue][::-1], v[drogue][::-1]
-    if h_up[0] < FORECAST_H_M < h_up[-1]:
-        v_ours = float(np.interp(FORECAST_H_M, h_up, v_up))
-        off = v_ours / FORECAST_SPEED_MPS - 1
-        print(f"check 12 {tag(abs(off) < 0.05)} drogue descent {v_ours:.1f} m/s at {FORECAST_H_M / 1e3:.3f} km "
-              f"(forecast {FORECAST_SPEED_MPS})")
+def check_drogue_descent(h_msl: np.ndarray, clock: np.ndarray, k_drogue: int, k_main: int) -> None:
+    """check 12: time under the drogue between the flight's two altitudes"""
+    h_up, t_up = h_msl[k_drogue:k_main][::-1], clock[k_drogue:k_main][::-1]
+    if h_up[0] < REAL_MAIN_MSL_M and REAL_DROGUE_MSL_M < h_up[-1]:
+        band = float(np.interp(REAL_MAIN_MSL_M, h_up, t_up) - np.interp(REAL_DROGUE_MSL_M, h_up, t_up))
+        off = band / REAL_DROGUE_TO_MAIN_S - 1
+        print(f"check 12 {tag(abs(off) < 0.01)} drogue leg {REAL_DROGUE_MSL_M / 1e3:.2f} -> "
+              f"{REAL_MAIN_MSL_M / 1e3:.3f} km in {band:.1f} s (flight {REAL_DROGUE_TO_MAIN_S})")
     else:
-        print(f"check 12 FAIL: drogue phase doesn't reach {FORECAST_H_M:.0f} m")
+        print("check 12 FAIL: drogue leg doesn't cover the flight's altitudes")
 
 
 # real landing (BET Fig. 3)
@@ -394,6 +394,9 @@ _SPK_TRACK_PATH = pathlib.Path(__file__).parent.parent / "data" / "spk_track.csv
 SPK_T0_SECONDS = 42.300
 SPK_CLOCK_OFFSET_S = float(ENTRY_UTC.split(":")[-1]) - SPK_T0_SECONDS
 SPK_CROSS_TRACK_LIMIT_KM = 0.5
+SPK_HYPERSONIC_S = 65.0  # through peak heating and most of peak g, Mach ~20
+SPK_LAG_LIMIT_S = 0.25
+SPK_SPEED_TOL = 0.02  # the BET put drag within 0.83% of pre-entry
 
 
 def check_spk_track(t_end_s: float = 500.0) -> None:
@@ -431,8 +434,25 @@ def check_spk_track(t_end_s: float = 500.0) -> None:
         d_e, d_n = east_north_km(ours[0], ours[1], spk[0], spk[1])
         by_time.append((ts, ours[2] - spk[2], d_e, d_n, split(d_e, d_n, spk[3], spk[4])))
     worst_cross = max(abs(r[4][1]) for r in by_time if r[0] <= 137.9 and r[4] is not None)
-    print(f"check 14 {tag(worst_cross < SPK_CROSS_TRACK_LIMIT_KM)} cross-track vs SPK {worst_cross:.3f} km "
+
+    # every SPK second: when we reach its height, and how fast we're going there
+    s_v = np.linalg.norm(np.loadtxt(_SPK_TRACK_PATH, delimiter=",", skiprows=1, usecols=(4, 5, 6)), axis=1)
+    speed = np.linalg.norm(np.asarray(ground_velocity(pos, col("world_vel")[:, 3:6])), axis=1)
+    lag = np.interp(-s_h, -h, t_spk_clock) - s_t  # height only falls in this run
+    dv = np.interp(-s_h, -h, speed) / s_v - 1
+    k_drogue = int(np.argmax(col("phase") >= DROGUE))
+    hot = s_t <= SPK_HYPERSONIC_S
+    late = ~hot & (s_t <= t_spk_clock[k_drogue])
+    ok_hot = np.abs(lag[hot]).max() < SPK_LAG_LIMIT_S and np.abs(dv[hot]).max() < SPK_SPEED_TOL
+    print(f"check 14 {tag(worst_cross < SPK_CROSS_TRACK_LIMIT_KM and ok_hot)} no-wind run vs SPK, "
+          f"{int(s_t[-1]) + 1} points a second")
+    print(f"  {tag(worst_cross < SPK_CROSS_TRACK_LIMIT_KM)} cross-track {worst_cross:.3f} km "
           f"(limit {SPK_CROSS_TRACK_LIMIT_KM})")
+    print(f"  {tag(ok_hot)} 0-{SPK_HYPERSONIC_S:.0f} s at the SPK's heights: lag {np.abs(lag[hot]).max():.2f} s, "
+          f"speed {np.abs(dv[hot]).max():.2%} (limits {SPK_LAG_LIMIT_S} s, {SPK_SPEED_TOL:.0%})")
+    i = int(np.argmax(np.where(late, -dv, -np.inf)))
+    print(f"  {SPK_HYPERSONIC_S:.0f} s-drogue, not graded: lag {lag[late][-1]:+.2f} s by the drogue, "
+          f"speed down to {dv[i]:+.1%} at {s_h[i] / 1e3:.1f} km (known gap)")
 
 
 
@@ -585,7 +605,22 @@ def check_dispersions(n_profiles: int = 2000, t_end_s: float = 950.0) -> None:
                and np.isclose(one_m["CG_FROM_NOSE_M"] - V.CG_FROM_NOSE_M, D.SIGMA_CG_AXIAL_M)
                and np.isclose(one_m["SPIN_RAD_S"] - V.SPIN_RAD_S, np.radians(4.0)))
 
-    ok = ok_gen and moved_m < 1.0 and same and ok_uniform and ok_two and single_same and shared and ok_att and ok_mass
+    # 9. damping: z = 0 is the fitted nominal, z = 1 adds one sigma, drawn from its own stream
+    zero_d = D.sample(seed, "pre_entry", {"cmq": 0.0})["vehicle"]["CMQ"]
+    one_d = D.sample(seed, "pre_entry", {"cmq": 1.0})["vehicle"]["CMQ"]
+    drawn = D.sample(seed, "pre_entry")
+    own = drawn["z"]["cmq"] == float(np.random.default_rng([seed, 4]).standard_normal())
+    ok_damp = (zero_d == V.CMQ and np.isclose(one_d, V.CMQ + D.SIGMA_CMQ) and own
+               and np.isclose(drawn["vehicle"]["CMQ"], V.CMQ + drawn["z"]["cmq"] * D.SIGMA_CMQ))
+
+    # 10. ablation mass: z = 0 is the CT total, z = 1 adds Ref 5's 10% / 3
+    zero_a = D.sample(seed, "pre_entry", {"ablation": 0.0})["vehicle"]["ABLATION_MASS_KG"]
+    one_a = D.sample(seed, "pre_entry", {"ablation": 1.0})["vehicle"]["ABLATION_MASS_KG"]
+    own_a = drawn["z"]["ablation"] == float(np.random.default_rng([seed, 5]).standard_normal())
+    ok_abl = zero_a == V.ABLATION_MASS_KG and np.isclose(one_a / V.ABLATION_MASS_KG - 1, D.SIGMA_ABLATION_FRAC) and own_a
+
+    ok = (ok_gen and moved_m < 1.0 and same and ok_uniform and ok_two and single_same and shared and ok_att and ok_mass
+          and ok_damp and ok_abl)
     print(f"check 16 {tag(ok)} dispersions")
     print(f"  {tag(ok_gen)} gauss-markov: |mean| {worst_mean:.3f}, |std-1| {worst_std:.3f}, corr {corr:.3f} "
           f"(expect {target:.3f})")
@@ -596,6 +631,8 @@ def check_dispersions(n_profiles: int = 2000, t_end_s: float = 950.0) -> None:
     print(f"  {tag(ok_att)} attitude: tilt mean {size_mean:.3f} (theory {mean_th:.3f}), 99% {size_p99:.3f} "
           f"(theory {p99_th:.3f}), direction bias {bias:.3f}")
     print(f"  {tag(ok_mass)} mass properties: z = 0 nominal, z = 1 one sigma (roll 4 deg/s)")
+    print(f"  {tag(ok_damp)} damping: z = 0 gives {zero_d:+.3f}, z = 1 gives {one_d:+.3f} (sigma {D.SIGMA_CMQ:.3f})")
+    print(f"  {tag(ok_abl)} ablation: z = 0 gives {zero_a:.3f} kg, z = 1 gives {one_a:.3f} kg")
 
 
 # check 17 case: run_0000488 of the first pre_entry campaign (drogue fired at ~60 km)
@@ -618,7 +655,7 @@ def check_gswitch_chatter(t_end_s: float = 200.0) -> None:
     from . import dispersions as D
 
     # single scale density, that's what it was found with
-    settings = D.sample(CHATTER_PROFILE_SEED, "pre_entry", {**CHATTER_Z, **dict.fromkeys(D.ATTITUDE + D.MASS, 0.0)},
+    settings = D.sample(CHATTER_PROFILE_SEED, "pre_entry", {**CHATTER_Z, **dict.fromkeys(D.ATTITUDE + D.MASS + D.DAMPING + D.ABLATION, 0.0)},
                         density_model="single")
 
     def drogue(min_armed_s: float | None) -> tuple[float, float, float] | None:
@@ -779,7 +816,8 @@ def cm_about_cg(alpha, mach, kn):
 
 def aero_rig(inertia, alpha0_deg: float, spin: float, speed: float, h: float, t_end_s: float,
              cg_offset=(0.0, 0.0, 0.0)):
-    """capsule held in a steady flow, aero torque only"""
+    """capsule held in a steady flow, aero torque only, no damping (the rigs test the static moment)"""
+    from . import vehicle as V
     v_air = jnp.array([speed, 0.0, 0.0])
     offset = jnp.asarray(cg_offset, dtype=float)
 
@@ -799,9 +837,10 @@ def aero_rig(inertia, alpha0_deg: float, spin: float, speed: float, h: float, t_
         inertia=el.SpatialInertia(1.0, jnp.asarray(inertia, dtype=float)),
     )], name="rig")
     ticks = int(round(t_end_s * SIM_HZ))
-    ex = w.build(el.six_dof(sys=air_torque, integrator=el.Integrator.Rk4), simulation_rate=SIM_HZ,
-                 max_ticks=ticks)
-    ex.run(ticks)
+    with _override(V, CMQ=0.0):
+        ex = w.build(el.six_dof(sys=air_torque, integrator=el.Integrator.Rk4), simulation_rate=SIM_HZ,
+                     max_ticks=ticks)
+        ex.run(ticks)
     h_ = ex.history(["rig.world_pos", "rig.world_vel"])
     wp = np.asarray(h_["rig.world_pos"].to_list(), dtype=float)
     wv = np.asarray(h_["rig.world_vel"].to_list(), dtype=float)
@@ -1088,6 +1127,7 @@ def check_attitude() -> None:
 
 # check 21
 BRANCH_TEST_S = 520.0  # past the main timer
+BARO_WINS_TIMER_S = 400.0  # nominal is a near tie, so stretch the timer when baro has to win
 HALF_TICK_S = 0.5 / SIM_HZ
 
 
@@ -1108,12 +1148,12 @@ def check_sequencer_branches() -> None:
 
     results, lines = [], []
 
-    # a. nominal: baro wins
-    a = fly()
+    # a. long timer: baro wins
+    a = fly(vehicle={"MAIN_TIMER_S": BARO_WINS_TIMER_S})
     gap = a["t_main"] - a["t_drogue"]
-    ok_a = a["cause"] == CAUSE_BARO and gap < MAIN_TIMER_S and a["requests"] == 2
+    ok_a = a["cause"] == CAUSE_BARO and gap < BARO_WINS_TIMER_S and a["requests"] == 2
     results.append(ok_a)
-    lines.append(f"  {tag(ok_a)} a. baro first, main {gap:.2f} s after drogue (timer {MAIN_TIMER_S})")
+    lines.append(f"  {tag(ok_a)} a. baro first, main {gap:.2f} s after drogue (timer {BARO_WINS_TIMER_S})")
 
     # b. pressure invalid: timer wins on time
     b = fly(world={"PRESSURE_VALID": False})
@@ -1258,8 +1298,9 @@ def check_sensors() -> None:
         f"3 sigma / slope {band:.1f})")
 
     # i. port lag: the baroswitch trips tau later
-    i0 = fly(SWITCH_TEST_S, vehicle={"BARO_TAU_S": 0.0})
-    lag = base["t_main"] - i0["t_main"]
+    i1 = fly(SWITCH_TEST_S, vehicle={"MAIN_TIMER_S": BARO_WINS_TIMER_S})
+    i0 = fly(SWITCH_TEST_S, vehicle={"MAIN_TIMER_S": BARO_WINS_TIMER_S, "BARO_TAU_S": 0.0})
+    lag = i1["t_main"] - i0["t_main"]
     add(abs(lag - V.BARO_TAU_S) <= tick + 1e-9, f"i. port lag {V.BARO_TAU_S} s: main {lag:+.3f} s later")
 
     # j. stuck g-switch: no drogue, so no main either (single point of failure here)
@@ -1277,6 +1318,113 @@ def check_sensors() -> None:
     print(f"check 23 {tag(all(results))} switches and logger")
     for line in lines:
         print(line)
+
+
+# check 24
+def check_ablation(done: np.ndarray, mass: np.ndarray, clock: np.ndarray, phase: np.ndarray,
+                   alt: np.ndarray, speed: np.ndarray) -> None:
+    """check 24: heat shield mass loss and the cg it moves"""
+    from . import vehicle as V
+    from .world import cg_from_nose, stagnation_heating
+    results, lines = [], []
+
+    def add(ok, line):
+        results.append(bool(ok))
+        lines.append(f"  {tag(ok)} {line}")
+
+    # a. the total: a constant recession over the forebody area worked out by hand
+    d = 5e-3
+    cap = 2 * np.pi * V.NOSE_RADIUS_M**2 * (1 - np.cos(np.radians(30.0)))
+    r_t = V.NOSE_RADIUS_M * np.sin(np.radians(30.0))
+    cone = np.pi * (r_t + V.DIAMETER_M / 2) * (V.DIAMETER_M / 2 - r_t) / np.sin(np.radians(60.0))
+    with _override(V, RECESSION_APEX_M=d, RECESSION_EDGE_M=d):
+        flat, _ = V._ablation()
+    hand = V.PICA_DENSITY_KG_M3 * d * (cap + cone)
+    add(abs(flat / hand - 1) < 1e-3, f"a. {d * 1e3:.0f} mm flat: {flat:.4f} kg vs hand {hand:.4f} kg "
+        f"(area {cap + cone:.3f} m^2); CT profile {V.ABLATION_MASS_KG:.3f} kg at {V.ABLATION_X_FROM_NOSE_M:.3f} m")
+
+    # b. burned share: rises, ends near 1, nothing after the drogue
+    k_d = int(np.argmax(phase >= DROGUE))
+    end = float(done[-1])
+    add(np.all(np.diff(done) >= 0) and abs(end - 1) < 0.02 and end - done[k_d] < 1e-3,
+        f"b. burned share ends at {end:.4f}, {end - done[k_d]:.1e} of it after the drogue")
+
+    # c. half of it goes near peak heating
+    q = np.asarray(stagnation_heating(alt[:k_d], speed[:k_d]))
+    t_peak, t_half = clock[int(np.argmax(q))], clock[int(np.argmax(done >= 0.5 * end))]
+    add(abs(t_half - t_peak) < 5.0, f"c. half burned at {t_half:.1f} s, peak heating {t_peak:.1f} s")
+
+    # d. the body's mass is what was burned
+    book = V.MASS_KG - done * V.ABLATION_MASS_KG
+    add(np.max(np.abs(mass - book)) < 1e-9, f"d. mass {mass[0]:.3f} -> {mass[-1]:.3f} kg, "
+        f"off the books by {np.max(np.abs(mass - book)):.1e}")
+
+    # e. cg of what's left, from moments
+    lost = end * V.ABLATION_MASS_KG
+    x_moments = (V.MASS_KG * V.CG_FROM_NOSE_M - lost * V.ABLATION_X_FROM_NOSE_M) / (V.MASS_KG - lost)
+    x_sim = float(cg_from_nose(end))
+    add(abs(x_sim - x_moments) < 1e-12, f"e. cg {(x_sim - V.CG_FROM_NOSE_M) * 1e3:.2f} mm aft "
+        f"(moments {(x_moments - V.CG_FROM_NOSE_M) * 1e3:.2f})")
+
+    print(f"check 24 {tag(all(results))} ablation")
+    for line in lines:
+        print(line)
+
+
+# radar track on the chutes, digitized from BET Fig. 9 (data/digitize_fig9.py)
+_FIG9_PATH = pathlib.Path(__file__).parent.parent / "data" / "bet_fig9_track.csv"
+RADAR_STEP_S = 5.0  # ASSUMPTION: not printed, the markers' gaps on our clock bunch at multiples of 5 s
+RADAR_STEP_TOL = 0.02
+RADAR_ALT_RMS_M = 300.0  # ~4 px of marker height in the figure
+
+
+def check_radar_track() -> None:
+    """check 25: forced flight vs the radar track, marker by marker"""
+    from . import scenario as S
+    from . import world as W, vehicle as V, atmosphere as A
+    from .run import CASES
+
+    world, atmosphere, _ = CASES["reconstruct"]
+    with (S.override(W, **{**S.BASE_WORLD, **world}), S.override(V, **S.BASE_VEHICLE),
+          S.override(A, **{**S.BASE_ATMOSPHERE, **atmosphere})):
+        df = run(S.T_END_S)
+        pos = np.asarray(df["capsule.world_pos"].to_list(), dtype=float)[:, 4:7]
+        clock = np.asarray(df["capsule.sim_time"].to_list(), dtype=float)
+        h = np.asarray(geodetic(pos)[0]) - GEOID_N_M
+        lat, lon = (np.asarray(x) for x in lat_lon(pos, clock))
+
+    kind = np.loadtxt(_FIG9_PATH, delimiter=",", skiprows=1, usecols=0, dtype=str)
+    r_lat, r_lon, r_alt = np.loadtxt(_FIG9_PATH, delimiter=",", skiprows=1, usecols=(2, 3, 4), unpack=True)
+    r_alt = r_alt * 1e3
+    m = kind == "marker"
+    down = clock > 60.0  # past the peak, height only falls
+    when = np.interp(-r_alt[m], -h[down], clock[down])  # our time at each marker's height
+
+    # a. radar steps: count them in each gap, then our seconds per step
+    steps = np.r_[0, np.cumsum(np.maximum(np.round(np.diff(when) / RADAR_STEP_S), 1))]
+    per_step, t0 = np.polyfit(steps, when, 1)
+    scatter = np.std(when - (per_step * steps + t0))
+    ok_a = abs(per_step / RADAR_STEP_S - 1) < RADAR_STEP_TOL
+    # b. our height at the radar's times, start time fitted
+    t_radar = np.mean(when - RADAR_STEP_S * steps) + RADAR_STEP_S * steps
+    dh = np.interp(t_radar, clock, h) - r_alt[m]
+    rms = float(np.sqrt(np.mean(dh**2)))
+    ok_b = rms < RADAR_ALT_RMS_M
+    print(f"check 25 {tag(ok_a and ok_b)} radar track, {m.sum()} markers {r_alt[m][0] / 1e3:.1f} -> "
+          f"{r_alt[m][-1] / 1e3:.1f} km")
+    print(f"  {tag(ok_a)} a. {per_step:.3f} s of ours per radar step (assumed {RADAR_STEP_S}), "
+          f"scatter {scatter:.2f} s, {int(steps[-1]) - m.sum() + 1} steps missing")
+    print(f"  {tag(ok_b)} b. height at the radar times off {rms:.0f} m rms, worst {np.abs(dh).max():.0f} m, "
+          f"first point {t_radar[0]:.1f} s (limit {RADAR_ALT_RMS_M:.0f} m rms)")
+
+    # c. drift between radar points, not graded: it's the forecast winds against the real ones
+    print("  c. drift, radar vs ours (km east, north), not graded:")
+    for a, b in [(0, int(np.flatnonzero(m)[-1])), (int(np.flatnonzero(m)[-1]), len(r_alt) - 1)]:
+        ours = [(np.interp(-r_alt[k], -h[down], lat[down]), np.interp(-r_alt[k], -h[down], lon[down])) for k in (a, b)]
+        re, rn = east_north_km(r_lat[b], r_lon[b], r_lat[a], r_lon[a])
+        oe, on = east_north_km(ours[1][0], ours[1][1], ours[0][0], ours[0][1])
+        print(f"     {r_alt[a] / 1e3:5.2f} -> {r_alt[b] / 1e3:5.2f} km: radar {re:5.2f} {rn:5.2f}, "
+              f"ours {oe:5.2f} {on:5.2f}")
 
 
 def _override(module, **values):

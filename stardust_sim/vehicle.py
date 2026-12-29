@@ -67,21 +67,17 @@ CA_SUBSONIC = CA_BY_MACH[0]
 CA_HYPERSONIC = CA_BY_MACH[-1]
 CA_FREE_MOLECULAR = 2.061
 # ---- Parachutes
-# drogue CdA 2.24 ft^2, spin tunnel tests (NTRS 19970017058, p. 10)
-CDA_DROGUE_M2 = 2.24 * 0.09290304  # ft^2 -> m^2: ~0.208
+# 0.83 m DGB drogue, 7.3 m triconical main (Cruz & Lingard, NTRS 20060028185)
+DROGUE_DIAMETER_M = 0.83
+DROGUE_AREA_M2 = np.pi * DROGUE_DIAMETER_M**2 / 4  # ~0.541 m^2
+# ASSUMPTION: fitted so 31.03 -> 3.428 km takes 331.3 s like the flight (DGBs run 0.4-0.6)
+CD_DROGUE = 0.50
+CDA_DROGUE_M2 = CD_DROGUE * DROGUE_AREA_M2  # ~0.271 m^2, spin tunnel had 0.208
 
-# 8.2 m, press kit p. 29
-MAIN_DIAMETER_M = 8.2
-MAIN_AREA_M2 = np.pi * MAIN_DIAMETER_M**2 / 4  # ~52.8 m^2, nominal canopy area
-
-LANDING_SPEED_MPS = 4.5
-
-# CD_MAIN backed out from the landing speed (not measured)
-_RHO_SEA_LEVEL = 1.225  # kg/m^3
-_G0 = 9.80665  # m/s^2
-_CDA_FOR_LANDING_SPEED = 2 * MASS_KG * _G0 / (_RHO_SEA_LEVEL * LANDING_SPEED_MPS**2)
-CD_MAIN = (_CDA_FOR_LANDING_SPEED - CA_SUBSONIC * REF_AREA_M2) / MAIN_AREA_M2  # ~0.68, derived
-CDA_MAIN_M2 = CD_MAIN * MAIN_AREA_M2  # ~35.4 m^2
+MAIN_DIAMETER_M = 7.3
+MAIN_AREA_M2 = np.pi * MAIN_DIAMETER_M**2 / 4  # ~41.9 m^2
+CD_MAIN = 0.88  # middle of the 0.80-0.96 triconical range, gives 4.4 m/s at sea level
+CDA_MAIN_M2 = CD_MAIN * MAIN_AREA_M2  # ~36.8 m^2
 
 # PLACEHOLDER, no source for the fill time
 FILL_S = 1.0
@@ -127,8 +123,28 @@ TIPOFF_PHASE_DEG = 0.0
 NOSE_RADIUS_M = 0.2286
 SUTTON_GRAVES_K = 1.7415e-4
 
-# ---- normal force and moment: aero paper Figs. 2, 7, 16-17, Table 5 (data/digitize_aero.py)
-# ASSUMPTIONS: continuum C_m keeps its shape below Mach 12, C_N ~ sin(alpha) past 10 deg
+# ---- ablation: CT of the recovered heat shield (McNamara et al., IPPW-7) x flight-lot PICA (Covington)
+PICA_DENSITY_KG_M3 = 266.0  # Covington p. 2, same lot as the flight heat shield
+RECESSION_APEX_M, RECESSION_EDGE_M = 6.25e-3, 3.0e-3  # CT: 6-6.5 mm at the apex, ~3 mm at the edge
+# Sutton-Graves summed to the drogue on the nominal revised run; only shapes the curve, CT sets the total
+HEAT_LOAD_J_M2 = 2.1007e8
+
+
+def _ablation() -> tuple[float, float]:
+    """mass burned off the forebody and where it sat (m from the nose)"""
+    phi = np.linspace(0.0, np.radians(30.0), 200)  # nose cap, tangent to the 60 deg cone
+    r_cap, x_cap = NOSE_RADIUS_M * np.sin(phi), NOSE_RADIUS_M * (1 - np.cos(phi))
+    r_cone = np.linspace(r_cap[-1], DIAMETER_M / 2, 400)[1:]
+    x_cone = x_cap[-1] + (r_cone - r_cap[-1]) / np.tan(np.radians(60.0))
+    r, x = np.concatenate([r_cap, r_cone]), np.concatenate([x_cap, x_cone])
+    rm, xm = 0.5 * (r[1:] + r[:-1]), 0.5 * (x[1:] + x[:-1])
+    area = 2 * np.pi * rm * np.hypot(np.diff(r), np.diff(x))
+    depth = RECESSION_APEX_M + (RECESSION_EDGE_M - RECESSION_APEX_M) * rm / (DIAMETER_M / 2)
+    dm = PICA_DENSITY_KG_M3 * depth * area
+    return float(dm.sum()), float((dm * xm).sum() / dm.sum())
+
+
+ABLATION_MASS_KG, ABLATION_X_FROM_NOSE_M = _ablation() 
 
 
 def _read_csv(name: str, columns: tuple[str, ...]) -> tuple[np.ndarray, ...]:
@@ -153,8 +169,8 @@ ALPHA_REF_DEG = 5.0
 CM36_REF_BY_MACH = A5_CM_NOSE + CM_REF_X_D * A5_CN
 CM_MACH_SCALE = CM36_REF_BY_MACH / np.interp(ALPHA_REF_DEG, M7_ALPHA_DEG, CM36_CONT)
 
-# ASSUMPTION: no pitch damping (no published value, Ref 5 only gives +-0.15)
-CMQ = 0.0
+# ASSUMPTION: fitted so mean alpha matches Ref 5, taken from sweep of -0.15 to +0.15
+CMQ = -0.12
 
 
 def bridge_weight(kn):
