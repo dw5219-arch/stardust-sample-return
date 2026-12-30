@@ -26,6 +26,7 @@ end. Pages are PDF pages of the NTRS downloads.
 | GRAM-95 | NASA TM-4715, [NTRS 19960001687](https://ntrs.nasa.gov/citations/19960001687) | The two-scale perturbation model, Sec. 2.6 |
 | NRLMSIS 2.1 | via [pymsis](https://github.com/SWxTREC/pymsis) | Entry-day density, 2006-01-15 09:57:20 UTC, 41° N 118° W |
 | WGS84 | NIMA TR8350.2 | Ellipsoid, J2, normal gravity (Table 3.4) |
+| SLC sounding | University of Wyoming sounding archive, [station 72572, 12 UTC 2006-01-15](https://weather.uwyo.edu/wsgi/sounding?datetime=2006-01-15%2012:00:00&id=72572&type=TEXT:LIST&src=UNKNOWN) | Winds that actually blew, for the reconstruction cases only (`slc`, `reconstruct_slc`). Launched ~2 h after landing, ~130 km east of the landing |
 | Ground | USGS 3DEP; NOAA GEOID18 | Surface 1291.3 m MSL and geoid −18.70 m at 40.3683° N 113.5224° W |
 | Heating | Sutton & Graves, NASA TR R-376 | Stagnation heating proxy, and the time shape of the ablation |
 
@@ -51,6 +52,7 @@ one second later is refused.
 | `balloon_winds_primer.csv` | typed by hand | Primer's 11-row table | — |
 | `balloon_winds_ops_p6.csv` | `digitize_balloon.py` | Ops paper p. 6, wide balloon traces | Primer calibration vs gridlines ≤ 1.1 px; matches the primer table within 0.3 m/s |
 | `gram_nominal_winds.csv` | `digitize_balloon.py` | Ops paper p. 6, GRAM nominal line | Against the envelope midpoint: east +0.84, north +0.17 m/s |
+| `slc_winds_2006-01-15_12z.csv` | `make_slc_winds.py` | SLC sounding: 140 levels, 1289–32,166 m; "from" direction turned into toward east/north, geopotential into geometric height | Against the winds the radar track implies (by band, 19–1.4 km): drift error 1.1 km against the revised forecast's 5.4. Cross-checked with NARR reanalysis (not kept) |
 | `gram_wind_sigma.csv` | `digitize_balloon.py` | Ops paper p. 6, dashed envelopes, σ = (upper − lower)/6 | Overlay |
 | `gram_density_sigma.csv` | `digitize_balloon.py` | Ops paper p. 6, density plot | Own calibration, 0.6 px |
 | `gram80_density_scales.csv` | `make_gram80_scales.py` | GRAM-80 pp. B-58, D-36, folded along `spk_track.csv` | Check 16 (band average 0.662 vs theory 0.669) |
@@ -109,6 +111,7 @@ without downloading the PDFs.
 | `world.GROUND_SPIN_DAMPING` | 3/s | How fast the spin stops on the ground; no source, matched to `GROUND_FRICTION`. Acts only after touchdown, so nothing scored changes |
 | `editor.py` glow | full at 1200 W/cm², white from 2500 to 3500 K, ε = 0.9 | Display only. Temperature is radiative equilibrium on cold-wall heating, so it runs hot (~3860 K at peak against ~3000–3400 K for PICA); it only sets the color |
 | `editor.py` `LIFT_M` | 2 m | Display only: the editor's terrain is ~1.5 m above our ground where the nominal lands |
+| `atmosphere.WIND_TABLES["slc_12z"]` | SLC balloon stands in for Dugway's winds | Reconstruction only: no wind was measured on the capsule's path. The balloon is 130 km east and 2 h late; it's the nearest measurement, not the winds the capsule felt. Its east wind under the main (+10 m/s at 3.6–2.5 km) is about twice what the radar implies |
 | `editor.py` `K_DRAG` | arrow length k·√\|F\|, k = 2/√(weight) | Display only: square root so 5 N to 15 kN fits on screen, weight draws 2 m so the drogue (1.2–1.6 m) clears the 0.8 m capsule. Arrow thicknesses (chutes 0.2, capsule 0.08, wind 0.04) keep the overlapping arrows apart. No source |
 | `world.radar_point` | radar track matched by height | Display only: Fig. 9 has no times, so the red line shows where the radar saw the capsule at our height, linear between digitized points. 19 of the 129 points (on the curve below 2.7 km, where the traced height ticks back up by up to 57 m, under 1 px) are dropped so height only falls |
 | `recovery_boundary.csv` | 80 × 40 km | A declared exercise boundary, not a real one |

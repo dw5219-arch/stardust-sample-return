@@ -197,11 +197,13 @@ class Display(el.Archetype):
 
 
 def weather_version() -> float:
-    """0 no wind, 1 GRAM model (pre-entry), 2 balloon (revised), 3 weakened balloon"""
+    """0 no wind, 1 GRAM model (pre-entry), 2 balloon (revised), 3 weakened balloon, 4 SLC after landing"""
     if not USE_WINDS:
         return 0.0
     if A.WIND_TABLE in ("gram_nominal", "mc"):
         return 1.0
+    if A.WIND_TABLE == "slc_12z":
+        return 4.0
     return 2.0 if WIND_SCALE == 1.0 else 3.0
 
 

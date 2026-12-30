@@ -11,6 +11,11 @@ after the capsule had already been released. The sim reproduces both (the early 
 real drogue time and the cold switch) and explains why neither was a fault.
 
 [![The day view in the Elodin editor: entry, chutes and landing over Utah](https://img.youtube.com/vi/ufHufJyrZQ0/hqdefault.jpg)](https://youtu.be/ufHufJyrZQ0)
+[![The reconstruction in the Elodin editor: measured winds and real chute times, against the radar track](https://img.youtube.com/vi/sRo_jCeALgM/hqdefault.jpg)](https://youtu.be/sRo_jCeALgM)
+
+First video: the forecast as flown by the sim (the default `revised` case). Second: the reconstruction
+(`reconstruct_slc`), which lands 1.8 km from the real landing instead of 4.4. Both are simulations,
+not replays; the red line is the real radar track.
 
 ## Quick start
 
@@ -19,6 +24,7 @@ uv sync                                          # Python 3.13 + Elodin into .ve
 uv run python -m stardust_sim.check              # 25 self-checks
 uv run python -m stardust_sim.run                # nominal flight on the balloon winds
 uv run python -m stardust_sim.run reconstruct    # the sequencer's timing vs the real chute times
+uv run python -m stardust_sim.run reconstruct_slc  # the real flight rebuilt: measured winds, real chute times
 elodin editor editor.py --addr '[::]:2250'       # watch it in the Elodin editor (STARDUST_CASE=pre_entry, STARDUST_NIGHT=1)
 ```
 
@@ -47,7 +53,11 @@ relative). Scoring ends at the first crossing of the ground, interpolated betwee
 comes from the campaign.
 
 Cases for `run`: `revised` (balloon winds, default), `pre_entry` (GRAM nominal winds, the forecast
-before the balloon), `weakened` (balloon winds at half strength), `reconstruct`.
+before the balloon), `weakened` (balloon winds at half strength), `reconstruct`, and two
+reconstructions on winds measured after landing (see [Reconstruction with measured winds](#reconstruction-with-measured-winds)):
+`slc` (sequencer deciding) and `reconstruct_slc` (real chute times). The editor takes the same names,
+`STARDUST_CASE=reconstruct_slc`. Everything else, the video included, is the default `revised` case:
+a simulation of the forecast, not a replay.
 
 ## How it works
 
@@ -91,7 +101,8 @@ that closes above 10.11 psi at its port. It reads them every 5 ms tick.
 
 Every step of this is an Elodin component you can graph: the switch states, the open count, the
 timers left, the requests sent, the drag area through each fill ramp (`cda_m2`), the locator, and
-`weather_version`, which records the winds the run flew (0 none, 1 GRAM, 2 balloon, 3 weakened).
+`weather_version`, which records the winds the run flew (0 none, 1 GRAM, 2 balloon, 3 weakened,
+4 SLC after landing).
 
 ## The editor
 
@@ -341,6 +352,64 @@ East matches above 6 km. North doesn't below about 14 km, and below 6 km we drif
 the revised forecast winds are stronger down low than what blew. That is most of the forced run's
 5.9 km miss. Check 25 prints the drift without grading it, since it's the forecast, not the physics.
 
+### Reconstruction with measured winds
+
+The default run flies the forecast, so in the editor its trail (white) ends 4.4 km from the radar
+track (red). Comparing the two at the same height shows where the gap opens (sequencer deciding):
+
+| Height | Sim east of radar | Sim north of radar | Gap |
+|---|---|---|---|
+| 34.8 km (radar starts) | +0.53 | +0.07 | 0.54 km |
+| 15.2 km | +0.73 | +0.40 | 0.83 km |
+| 3.56 km (before the main) | +0.76 | +3.62 | 3.70 km |
+| 1.44 km (radar ends) | +2.70 | +3.52 | 4.43 km |
+
+About 0.7 km is there before the winds matter. Then the drogue leg adds 3.2 km north (14 to 3.6 km)
+and the main adds 1.9 km east. Under a chute the capsule drifts with the wind, so the radar's
+sideways motion over a height band, divided by the time to fall through it (our clock, within 1.4%
+of the radar's, Check 25), is roughly the wind that blew:
+
+| Band (km) | Radar | Revised forecast | SLC balloon |
+|---|---|---|---|
+| 14 → 10 | +23 / +18 | +22 / +29 | +22 / +21 |
+| 10 → 7 | +24 / +22 | +22 / +40 | +24 / +28 |
+| 7 → 5.1 | +16 / +8 | +15 / +26 | +18 / +20 |
+| 5.1 → 3.6 | +9 / +5 | +12 / +19 | +11 / +8 |
+| 3.6 → 2.5 (main) | +4.5 / +2 | +11.5 / +15 | +10 / 0 |
+| 2.5 → 1.4 (main) | +4 / +6 | +10.5 / 0 | +2 / +5 |
+
+(Toward east / north, m/s.) The forecast's north wind was about twice what blew on the drogue leg,
+and its east wind about 2.5 times on the main.
+
+To rebuild the real flight without fitting to the radar, `slc` and `reconstruct_slc` fly the Salt
+Lake City balloon from 12 UTC that morning (University of Wyoming archive, station 72572,
+`data/make_slc_winds.py`). It went up about 2 h after landing and about 130 km east, so it's the
+nearest measurement of the day's winds, not the winds on the capsule's path.
+
+| Case | Winds | Chutes | From real landing |
+|---|---|---|---|
+| `revised` | forecast | sequencer | 4.39 km |
+| `reconstruct` | forecast | real times | 5.93 km |
+| `slc` | SLC balloon | sequencer | **0.94 km** (3.45 km closer) |
+| `reconstruct_slc` | SLC balloon | real times | **1.82 km** (4.11 km closer) |
+
+`reconstruct_slc` is the reconstruction proper: real chute times, measured winds. `slc` lands closer
+partly by luck: its main opens 440 m lower, so it spends less time where the balloon's east wind is
+too strong. The chute times don't change with the winds (481.6 s blind, 469.2 s forced, any table).
+
+What's left:
+- **About 0.8–1.0 km, mostly east, is already there at 14 km** in every wind table. It builds
+  between 34.8 and 25 km, where the capsule is still slowing near Mach 1. Suspects: the early drag
+  (Known gaps) and how Fig. 9 sits on the map (its track ends 0.20 km from the BET landing).
+- **The balloon's east wind under the main**: +10 m/s at 3.6–2.5 km against about +4.5 from the
+  radar, worth about 1 km. Salt Lake City isn't the Dugway basin.
+
+Two cross-checks, not kept as cases: NARR reanalysis winds over the track (32 km grid, 09 and 12 UTC
+blended to 10:05) land 1.96 / 3.12 km off (sequencer / real times). They match the drogue leg best
+but blow too hard east near the ground. Winds taken from the radar itself land 0.56 / 1.17 km off,
+but those are fitted to the track they're compared with, so they only show what the winds can
+explain.
+
 ### Drag under the drogue
 
 Before the fix the drogue leg looked 8% fast, but that compared average speeds of runs that opened
@@ -442,7 +511,11 @@ in 5193 runs and the baroswitch in 4804.
   the SPK as drag per unit mass 6–12% high from Mach 20 to Mach 2.5, 11% slow at 35 km and 1.6 s late
   at the drogue height. It can't yet say whether density or C_A carries it.
 - **The revised winds are too strong below 14 km** against the radar track (Check 25): our forced
-  run drifts 2.5 km farther north above 6 km and twice as far below it.
+  run drifts 2.5 km farther north above 6 km and twice as far below it. Flown on the measured SLC
+  winds instead, the landing comes within 0.94–1.82 km ([Reconstruction with measured
+  winds](#reconstruction-with-measured-winds)).
+- **About 1 km of the reconstruction's miss comes from above 14 km**, mostly east, the same in every
+  wind table. Not yet explained.
 - **The radar's 5 s sampling is inferred** from the marker gaps (Check 25), not published.
 - **The drogue's C_D0 is fitted** to the flight's drogue leg (0.50, inside the disk-gap-band range).
   Witkowski, AIAA 99-1741, should have the design numbers for both chutes but isn't open access.
@@ -509,6 +582,7 @@ uv run --with pypdf --with pillow python data/digitize_aero.py
 uv run --with pypdf --with pillow python data/digitize_fig15.py
 uv run --with pypdf python -m data.digitize_fig9               # radar track on the chutes (Check 25)
 uv run python data/make_gram80_scales.py
+uv run --with certifi python -m data.make_slc_winds            # SLC balloon after landing (reconstruction)
 uv run --with trimesh python -m data.make_capsule_glb          # editor mesh
 uv run python -m data.make_forecast_overlay                    # editor overlay, from mc/out campaigns
 ```

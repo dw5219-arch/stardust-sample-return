@@ -1,6 +1,6 @@
 """landing forecast
 
-    uv run python -m stardust_sim.run [revised|pre_entry|weakened|reconstruct]
+    uv run python -m stardust_sim.run [revised|pre_entry|weakened|reconstruct|slc|reconstruct_slc]
 """
 
 import sys
@@ -31,6 +31,10 @@ CASES = {
     "weakened": ({"WIND_SCALE": 0.5}, {}, "truth_weakened_2k"),
     "reconstruct": ({"FORCED_DROGUE_S": REAL_DROGUE_S - CLOCK_OFFSET_S,
                      "FORCED_MAIN_S": REAL_MAIN_S - CLOCK_OFFSET_S}, {}, None),
+    # after the fact: winds the SLC balloon measured ~2 h after landing, sequencer deciding / real chute times
+    "slc": ({}, {"WIND_TABLE": "slc_12z"}, None),
+    "reconstruct_slc": ({"FORCED_DROGUE_S": REAL_DROGUE_S - CLOCK_OFFSET_S,
+                         "FORCED_MAIN_S": REAL_MAIN_S - CLOCK_OFFSET_S}, {"WIND_TABLE": "slc_12z"}, None),
 }
 SHOW = ["peak_g", "drogue_t", "drogue_mach", "main_t", "main_cause", "touch_t", "touch_mps",
         "touch_sink_mps", "touch_drift_mps", "touch_drift_deg",
@@ -92,6 +96,8 @@ def main():
         print(" ", key, value if isinstance(value, str) else round(float(np.squeeze(value)), 2))
     print("  requirements", "pass" if ok else "FAIL")
 
+    if CASES[case][2] is None:
+        return
     folder = E.OUT / CASES[case][2]
     if not (folder / "results.csv").exists():
         return

@@ -53,13 +53,15 @@ Z_DAY_M, RHO_DAY, _, _ = np.loadtxt(_DAY_PATH, delimiter=",", skiprows=1, unpack
 LOG_RHO_DAY = np.log(RHO_DAY)
 
 _DATA = pathlib.Path(__file__).parent.parent / "data"
-# winds TOWARD east/north. primer: elodin#1096 table; ops_p6, gram_nominal: NTRS 20060028186 p. 6
+# winds TOWARD east/north. primer: elodin#1096 table; ops_p6, gram_nominal: NTRS 20060028186 p. 6;
+# slc_12z: Salt Lake City balloon after landing, for the reconstruction only (data/make_slc_winds.py)
 WIND_TABLES = {
     name: np.loadtxt(_DATA / file, delimiter=",", skiprows=1, usecols=(0, 1, 2), unpack=True)
     for name, file in [
         ("primer", "balloon_winds_primer.csv"),
         ("ops_p6", "balloon_winds_ops_p6.csv"),
         ("gram_nominal", "gram_nominal_winds.csv"),
+        ("slc_12z", "slc_winds_2006-01-15_12z.csv"),
     ]
 }
 WIND_TABLE = "ops_p6"  
