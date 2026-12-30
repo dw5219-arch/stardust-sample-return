@@ -19,7 +19,7 @@ from stardust_sim import atmosphere as A
 from stardust_sim import scenario as S
 from stardust_sim import vehicle as V
 from stardust_sim import world as W
-from stardust_sim.check import TARGET_LAT_DEG, TARGET_LON_DEG
+from stardust_sim.check import REAL_LAT_DEG, REAL_LON_DEG, TARGET_LAT_DEG, TARGET_LON_DEG
 from stardust_sim.run import CASES
 
 case = os.environ.get("STARDUST_CASE", "revised")
@@ -48,6 +48,20 @@ HOT = (q.sqrt().sqrt() * 665.33 - 2500.0) / 1000.0
 # seen in the editor: emitter positions land mirrored in x (nose at -x), directions don't
 NOSE, AFT = (-float(V.CG_FROM_NOSE_M), 0.0, 0.0), (-1.0, 0.0, 0.0)
 
+K_DRAG = 2.0 / np.sqrt(V.MASS_KG * 9.80665)  # arrows go as sqrt(force): 2 m at the capsule's weight
+
+
+def drag(name):
+    """arrow vector and size (kN) of one drag force; a zero force draws no arrow"""
+    f = Expr("capsule.%s_drag_ecef" % name)
+    size = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt()
+    s = (size + 1.0).sqrt()
+    return "(%s, %s, %s)" % (f[0] * K_DRAG / s, f[1] * K_DRAG / s, f[2] * K_DRAG / s), size / 1000.0
+
+
+BODY, DROGUE, MAIN = drag("body"), drag("drogue"), drag("main")
+ORANGE, MAGENTA, GREEN = ui.color(244, 114, 48), ui.color(217, 70, 239), ui.color(74, 222, 128)
+
 # geocentric radius at the target, plus the ground: ~0.5 km low at entry, within 30 m below 30 km
 lat, lon = np.radians(TARGET_LAT_DEG), np.radians(TARGET_LON_DEG)
 a, b = W.WGS84_A_M, W.WGS84_B_M
@@ -67,6 +81,13 @@ up = to_ecef @ up
 east, north, local_up = np.asarray(enu_basis(lat, lon))
 target = np.asarray(geodetic_to_ecef(lat, lon, W.GROUND_ELLIPSOID_M))
 above = target + 60e3 * local_up
+
+
+def marker(lat_deg, lon_deg, icon, color):
+    """icon pinned 300 m over a ground point, level with the overlay's labels"""
+    p = geodetic_to_ecef(np.radians(lat_deg), np.radians(lon_deg), W.GROUND_ELLIPSOID_M + 300.0)
+    return ui.object_3d("(0,0,0,1, %.1f,%.1f,%.1f)" % tuple(p), mesh=ui.sphere(radius=0.01), icon=ui.icon(
+        builtin=icon, color=color, size=24.0, visibility=ui.visibility_range(min=200.0, max=3.4e38)))
 
 # height measured from the landing site, high enough to clear the editor's terrain (1-3 m above our ground)
 flat = to_ecef @ side
@@ -90,7 +111,8 @@ layout = ui.schematic(
     ui.hsplit(
         ui.vsplit(
             ui.viewport(
-                name="Capsule: yellow = nose, cyan = relative wind, orange = aero force",
+                name="Capsule: yellow = nose, cyan = wind, drag: orange = capsule, magenta = drogue, "
+                     "green = main; red line = radar track",
                 pos="capsule.ecef_pos + (0,0,0,0, %.3f,%.3f,%.3f)" % tuple(cam + LIFT_M * local_up),
                 look_at=CAPSULE,
                 up=vec(up),
@@ -127,7 +149,9 @@ layout = ui.schematic(
             ),
             ui.hsplit(
                 graph("capsule.heating_w_cm2", "Nose heating (W/cm^2)"),
-                graph("capsule.cda_m2", "Chute drag area (m^2)"),
+                ui.graph("%s, %s, %s" % (BODY[1], DROGUE[1], MAIN[1]),
+                         name="Drag (kN): capsule, drogue, main; entry and main opening run off the top",
+                         auto_y_range=False, y_min=0.0, y_max=1.0, colors=[ORANGE, MAGENTA, GREEN]),
             ),
             ui.hsplit(
                 ui.graph("capsule.phase, capsule.gsw_closed, capsule.baro_closed, capsule.locator_on",
@@ -137,7 +161,9 @@ layout = ui.schematic(
             share=0.55,
         ),
     ),
-    ui.object_3d(CAPSULE, mesh=ui.glb("capsule.glb"), thrusters=[
+    ui.object_3d(CAPSULE, mesh=ui.glb("capsule.glb"), icon=ui.icon(
+        builtin="my_location", color=ui.color(250, 204, 21), size=24.0,
+        visibility=ui.visibility_range(min=200.0, max=3.4e38, fade_distance=100.0)), thrusters=[
         ui.thruster(str(GLOW), NOSE, name="wake", direction=AFT, body_frame=True,
                     effect="effects/stardust/wake.effect", extra_effects=["effects/stardust/shock_glow.effect"],
                     light=ui.thruster_light(color=(1.0, 0.55, 0.25), intensity=1000000.0, range=8.0, offset=0.6)),
@@ -147,10 +173,15 @@ layout = ui.schematic(
     ui.vector_arrow("(1.0, 0.0, 0.0)", origin=CAPSULE, name="nose", body_frame=True, show_name=False,
                     scale=1.2, thickness=0.15, color=ui.color(250, 204, 21)),
     ui.vector_arrow(REL_WIND, origin=CAPSULE, name="relative wind", normalize=True, show_name=False,
-                    scale=1.2, thickness=0.15, color=ui.color(80, 200, 255)),
-    ui.vector_arrow("capsule.aero_force_ecef", origin=CAPSULE, name="aero force", normalize=True,
-                    show_name=False, scale=1.2, thickness=0.15, color=ui.color(244, 114, 48)),
-    ui.line_3d(CAPSULE, line_width=2.0),
+                    scale=1.2, thickness=0.04, color=ui.color(80, 200, 255)),  # thin: drag lies along it
+    ui.vector_arrow(BODY[0], origin=CAPSULE, name="capsule drag", show_name=False, thickness=0.08, color=ORANGE),
+    ui.vector_arrow(DROGUE[0], origin=CAPSULE, name="drogue", thickness=0.2, color=MAGENTA),
+    ui.vector_arrow(MAIN[0], origin=CAPSULE, name="main", thickness=0.2, color=GREEN),
+    ui.line_3d(CAPSULE, line_width=2.0, color=ui.color(255, 255, 255, 220), future_color=ui.color(255, 255, 255, 50),
+               perspective=False),
+    ui.line_3d("capsule.radar_track_ecef", line_width=2.0, color=ui.color(248, 113, 113, 220), perspective=False),
+    marker(TARGET_LAT_DEG, TARGET_LON_DEG, "adjust", ui.color(255, 255, 255)),
+    marker(REAL_LAT_DEG, REAL_LON_DEG, "location_on", ui.color(248, 113, 113)),
     coordinate=ui.coordinate(frame="ECEF", lat=TARGET_LAT_DEG, lon=round(TARGET_LON_DEG, 6), alt=W.GROUND_ELLIPSOID_M),
     terrain=el.Terrain.aerial(),
     map_overlays=[ui.map_overlay("overlays/forecast.json")],

@@ -59,7 +59,7 @@ one second later is refused.
 | `aero_free_molecular.csv` | `digitize_aero.py` | Aero paper Fig. 2 (deskewed 0.7°) | `aero_overlay.png`, Check 19c |
 | `aero_moment_cg036.csv` | `digitize_aero.py` | Aero paper Fig. 7 (C_m about 0.36 D, four Knudsen numbers) | Middle curves match the sin² bridge within 0.0017 |
 | `aero_alpha5_mach.csv` | `digitize_aero.py` | Aero paper Figs. 16–17 and Table 5 | `aero_overlay.png`, Check 19c |
-| `bet_fig9_track.csv` | `digitize_fig9.py` | Reconstruction slides p. 13 (BET Fig. 9): 52 radar markers (34.8 → 6.0 km), then a curve through the overlapping markers below; `alt_msl_km`, east-negative `lon_deg` | Ticks within 1.18 px; curve and markers agree within 0.08 km where both exist; track ends 0.20 km from the BET Fig. 3 landing. `fig9_overlay.png`; Check 25 |
+| `bet_fig9_track.csv` | `digitize_fig9.py` | Reconstruction slides p. 13 (BET Fig. 9): 52 radar markers (34.8 → 6.0 km), then a curve through the overlapping markers below; `alt_msl_km`, east-negative `lon_deg` | Ticks within 1.18 px; curve and markers agree within 0.08 km where both exist; track ends 0.20 km from the BET Fig. 3 landing. `fig9_overlay.png`; Check 25; the editor's red line |
 | `recovery_boundary.csv` | — | ASSUMPTION: 80 × 40 km along the 103.9° track, centered on the target | — |
 
 The overlay PNGs draw the traced points over the original plots, so the digitizing can be checked
@@ -109,6 +109,8 @@ without downloading the PDFs.
 | `world.GROUND_SPIN_DAMPING` | 3/s | How fast the spin stops on the ground; no source, matched to `GROUND_FRICTION`. Acts only after touchdown, so nothing scored changes |
 | `editor.py` glow | full at 1200 W/cm², white from 2500 to 3500 K, ε = 0.9 | Display only. Temperature is radiative equilibrium on cold-wall heating, so it runs hot (~3860 K at peak against ~3000–3400 K for PICA); it only sets the color |
 | `editor.py` `LIFT_M` | 2 m | Display only: the editor's terrain is ~1.5 m above our ground where the nominal lands |
+| `editor.py` `K_DRAG` | arrow length k·√\|F\|, k = 2/√(weight) | Display only: square root so 5 N to 15 kN fits on screen, weight draws 2 m so the drogue (1.2–1.6 m) clears the 0.8 m capsule. Arrow thicknesses (chutes 0.2, capsule 0.08, wind 0.04) keep the overlapping arrows apart. No source |
+| `world.radar_point` | radar track matched by height | Display only: Fig. 9 has no times, so the red line shows where the radar saw the capsule at our height, linear between digitized points. 19 of the 129 points (on the curve below 2.7 km, where the traced height ticks back up by up to 57 m, under 1 px) are dropped so height only falls |
 | `recovery_boundary.csv` | 80 × 40 km | A declared exercise boundary, not a real one |
 | `check.RADAR_STEP_S` | 5 s | The radar's sample interval isn't published; the Fig. 9 marker gaps bunch at multiples of 5 s on our clock |
 | `check.RADAR_STEP_TOL`, `RADAR_ALT_RMS_M` | 2%, 300 m rms | Check 25 limits, set from the digitizing (1 px ≈ 80 m), not a source |

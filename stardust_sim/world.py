@@ -81,6 +81,17 @@ ENTRY_FPA_DEG = np.degrees(np.arcsin(np.dot(ENTRY_POS_M, ENTRY_VEL_MPS) / (np.li
 # FPA offset (deg), + = shallower
 ENTRY_FPA_OFFSET_DEG = 0.0
 
+# radar track on the chutes (BET Fig. 9), for the editor's real-flight line
+_radar = np.loadtxt(pathlib.Path(__file__).parent.parent / "data" / "bet_fig9_track.csv",
+                    delimiter=",", skiprows=1, usecols=(2, 3, 4))
+_radar = _radar[_radar[:, 2] < np.minimum.accumulate(np.r_[np.inf, _radar[:-1, 2]])]  # keep it falling
+_lat, _lon = np.radians(_radar[:, 0]), np.radians(_radar[:, 1])
+RADAR_MSL_M = _radar[:, 2] * 1e3
+_h = RADAR_MSL_M + GEOID_N_M
+_n = WGS84_A_M / np.sqrt(1 - WGS84_E2 * np.sin(_lat) ** 2)
+RADAR_ECEF_M = np.stack([(_n + _h) * np.cos(_lat) * np.cos(_lon), (_n + _h) * np.cos(_lat) * np.sin(_lon),
+                         (_n * (1 - WGS84_E2) + _h) * np.sin(_lat)], axis=1)
+
 SIM_HZ = 200.0
 DENSITY_FACTOR = None
 
@@ -123,7 +134,11 @@ LogTemp = _c("log_temp", simulated="true")
 EcefPos = ty.Annotated[el.SpatialTransform, el.Component("ecef_pos", el.ComponentType.SpatialPosF64,
                                                          metadata={"element_names": "q0,q1,q2,q3,x,y,z"})]
 AirVelEcef = _c("air_vel_ecef", (3,), "x,y,z")
-AeroForceEcef = _c("aero_force_ecef", (3,), "x,y,z")  # capsule and chutes
+BodyDragEcef = _c("body_drag_ecef", (3,), "x,y,z")  # the capsule's own aero force, N
+DrogueDragEcef = _c("drogue_drag_ecef", (3,), "x,y,z")  # 0 unless the drogue is out
+MainDragEcef = _c("main_drag_ecef", (3,), "x,y,z")
+RadarTrackEcef = ty.Annotated[el.SpatialTransform, el.Component("radar_track_ecef", el.ComponentType.SpatialPosF64,
+                                                                metadata={"element_names": "q0,q1,q2,q3,x,y,z"})]
 AlphaDeg = _c("alpha_deg")  # total angle of attack, 0 after the drogue (3dof, attitude not flown)
 SpinDps = _c("spin_dps")  # rate about the nose
 HeatingWcm2 = _c("heating_w_cm2")  # sutton-graves at the nose
@@ -172,7 +187,10 @@ class Ablation(el.Archetype):
 class Display(el.Archetype):
     ecef_pos: EcefPos = field(default_factory=lambda: el.SpatialTransform())
     air_vel_ecef: AirVelEcef = field(default_factory=lambda: jnp.zeros(3))
-    aero_force_ecef: AeroForceEcef = field(default_factory=lambda: jnp.zeros(3))
+    body_drag_ecef: BodyDragEcef = field(default_factory=lambda: jnp.zeros(3))
+    drogue_drag_ecef: DrogueDragEcef = field(default_factory=lambda: jnp.zeros(3))
+    main_drag_ecef: MainDragEcef = field(default_factory=lambda: jnp.zeros(3))
+    radar_track_ecef: RadarTrackEcef = field(default_factory=lambda: el.SpatialTransform())
     alpha_deg: AlphaDeg = field(default_factory=lambda: jnp.float64(0.0))
     spin_dps: SpinDps = field(default_factory=lambda: jnp.float64(0.0))
     heating_w_cm2: HeatingWcm2 = field(default_factory=lambda: jnp.float64(0.0))
@@ -424,18 +442,18 @@ def aero_forces(p, v, t, phase, t_deploy, done):
     f_3dof = -0.5 * rho * speed * v_air * drag_coefficient(speed, h) * V.REF_AREA_M2
     f_chute = -0.5 * rho * speed * v_air * chute(phase, fill(t, t_deploy))
     attitude = phase < DROGUE  # ENTRY, ARMED, TIMING
-    force = jnp.where(attitude, f_capsule, f_3dof) + f_chute
+    body = jnp.where(attitude, f_capsule, f_3dof)
     torque = jnp.where(attitude, m_capsule, 0.0)
     flying = phase != LANDED
-    return force * flying, torque * flying, alpha
+    return body * flying, f_chute * flying, torque * flying, alpha
 
 
 @el.map
 def aero(f: el.Force, p: el.WorldPos, v: el.WorldVel, t: SimTime,
          phase: Phase, t_deploy: DeployTime, done: Ablated) -> el.Force:
     """aero and chute force on the body"""
-    force, torque, _ = aero_forces(p, v, t, phase, t_deploy, done)
-    return f + el.SpatialForce(linear=force, torque=torque)
+    body, chute_force, torque, _ = aero_forces(p, v, t, phase, t_deploy, done)
+    return f + el.SpatialForce(linear=body + chute_force, torque=torque)
 
 
 def to_ecef(t):
@@ -445,17 +463,25 @@ def to_ecef(t):
 
 @el.map
 def display(p: el.WorldPos, v: el.WorldVel, t: SimTime, phase: Phase, t_deploy: DeployTime,
-            done: Ablated) -> tuple[EcefPos, AirVelEcef, AeroForceEcef, AlphaDeg, SpinDps, HeatingWcm2]:
-    """what the editor draws: earth-fixed pose and arrows, alpha, spin, heating"""
+            done: Ablated) -> tuple[EcefPos, AirVelEcef, BodyDragEcef, DrogueDragEcef, MainDragEcef,
+                                    RadarTrackEcef, AlphaDeg, SpinDps, HeatingWcm2]:
+    """what the editor draws: earth-fixed pose and arrows, radar line, alpha, spin, heating"""
     r = to_ecef(t)
-    force, _, alpha = aero_forces(p, v, t, phase, t_deploy, done)
+    body, chute_force, _, alpha = aero_forces(p, v, t, phase, t_deploy, done)
     h, _ = geodetic(p.linear())
     v_air = air_velocity(p.linear(), v.linear())
     nose = p.angular() @ jnp.array([1.0, 0.0, 0.0])
     spin = jnp.degrees(jnp.dot(v.angular(), nose))
     heating = stagnation_heating(h, jnp.linalg.norm(v_air)) / 1e4
     pose = el.SpatialTransform(angular=r * p.angular(), linear=r @ p.linear())
-    return pose, r @ v_air, r @ force, jnp.degrees(alpha) * (phase < DROGUE), spin, heating
+    return (pose, r @ v_air, r @ body, r @ (chute_force * (phase == DROGUE)), r @ (chute_force * (phase == MAIN)),
+            el.SpatialTransform(linear=radar_point(h)), jnp.degrees(alpha) * (phase < DROGUE), spin, heating)
+
+
+def radar_point(h):
+    """where the radar saw the real capsule at our height (earth-fixed)"""
+    z = -msl(h)
+    return jnp.stack([jnp.interp(z, -RADAR_MSL_M, RADAR_ECEF_M[:, i]) for i in range(3)])
 
 
 @el.map
@@ -630,6 +656,7 @@ def build() -> tuple[el.World, el.System]:
             Ablation(),
             Display(ecef_pos=el.SpatialTransform(angular=to_ecef(0.0) * q0, linear=to_ecef(0.0) @ jnp.asarray(pos)),
                     air_vel_ecef=to_ecef(0.0) @ air_velocity(jnp.asarray(pos), jnp.asarray(vel)),
+                    radar_track_ecef=el.SpatialTransform(linear=radar_point(geodetic(jnp.asarray(pos))[0])),
                     spin_dps=jnp.float64(np.degrees(spin @ nose))),
         ],
         name="capsule"

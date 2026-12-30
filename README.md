@@ -98,9 +98,37 @@ timers left, the requests sent, the drag area through each fill ramp (`cda_m2`),
 `elodin editor editor.py --addr '[::]:2250'` opens the case over streamed Earth and Utah terrain
 (Cesium World Terrain, Bing imagery), so it needs the network and the first frames can be coarse.
 
-- **Capsule view**: a camera 5 m to the side of the capsule and 4 m above it. Yellow is the nose,
-  cyan the relative wind (the air going past), orange the aero force (capsule plus chutes). All three
-  are drawn at a fixed length.
+- **Capsule view**: a camera 5 m to the side of the capsule and 4 m above it. Yellow is the nose and
+  cyan the relative wind (the air going past), both a fixed 1.2 m. The wind arrow is drawn thin
+  because the drag arrows lie along it.
+- **Drag arrows**: orange is the capsule's own aero force (mostly drag, plus a little lift at a few
+  degrees of angle of attack), magenta the drogue, green the main. Each is zero until its chute
+  opens, and the editor doesn't draw a zero arrow, so the drogue arrow appears at deployment and
+  hands over to the main. The forces run from 5 N to 15 kN, so the length goes as the square
+  root: L = k·|F|/√(|F| + 1) ≈ k√|F| (the +1 keeps a zero force from dividing by zero), with
+  k = 2/√(weight), so the weight draws 2 m. Revised case:
+
+  | When | Arrow | Force | Length |
+  |---|---|---|---|
+  | Peak entry, 62 s | orange | 14.9 kN | 11.5 m (off screen for a few seconds) |
+  | Drogue opens, 131 s | magenta | 287 N, then 169 N | 1.6 m, then 1.2 m |
+  | Under the drogue | orange | 285 N | 1.6 m |
+  | Main opens, 482 s | green | 2.9 kN, then 437 N (the weight) | 5.1 m, then 2.0 m |
+  | Under the main | orange | 5 N | 0.2 m |
+
+  After the drogue the sim flies 3-DOF, so every drag force points straight along the relative
+  wind and the arrows overlap. Under the drogue the capsule's own drag is bigger than the drogue's,
+  so the chute arrows are drawn fat (0.2) and the capsule's thin (0.08): a magenta sleeve with an
+  orange tip past it. The white trail runs through them too, since drag points back along the path.
+- **Lines**: white is the sim's trajectory, with the part not yet flown drawn faint once the run
+  has finished, so scrubbing back shows the path ahead. Red is the real flight: the range radar's
+  track (BET Fig. 9, Check 25), drawn at the capsule's current height, so it starts once the
+  capsule falls below 34.8 km and grows beside the white line. The gap between them is the
+  revised forecast's wind error: about 1.2 km by 300 s and 4.4 km near the ground, the real
+  landing outside the revised ellipse. The track has no times, so it's matched by height, not
+  clock.
+- **Icon**: a yellow marker on the capsule, shown only from more than 200 m away, so the capsule can
+  be found from the forecast view; up close you see the mesh.
 - **Entry glow**: GPU particles off the heat shield (`assets/effects/stardust/`, Bevy Hanabi files in
   the format pyrotechnique writes). An orange shock layer around the shield and a 2-3 m wake trailing
   behind it, plus an orange light that lights the backshell, scale with the nose heating (full at
@@ -112,12 +140,15 @@ timers left, the requests sent, the drag area through each fill ramp (`cda_m2`),
 - **Ground forecast view**: straight down from 60 km over the target, with the pre-entry (tan) and
   revised (blue) 99% ellipses, the recovery box (cyan), the target and the real landing.
 - **Graphs**: height, ground speed, deceleration, pressure, angle of attack (zero after the
-  drogue, where attitude isn't flown), spin rate, nose heating, chute drag area, phase and
-  switches, timers.
+  drogue, where attitude isn't flown), spin rate, nose heating, drag (capsule, drogue, main in the
+  arrows' colors, 0-1 kN so the drogue's 0.17-0.29 kN is readable; the entry peak and the main's
+  opening run off the top),
+  phase and switches, timers.
 
 The sim runs in an inertial frame, but terrain needs an Earth-fixed one. A display-only system,
-`world.display`, writes Earth-fixed copies of the pose, the relative wind and the aero force, plus
-angle of attack, spin and heating. Nothing in the flight reads them back (Checks unchanged).
+`world.display`, writes Earth-fixed copies of the pose, the relative wind and the three drag forces
+(in N), the radar point at the capsule's height, plus angle of attack, spin and heating. Nothing in
+the flight reads them back (88 checks unchanged).
 
 - The sun is pinned in daylight by default (ASSUMPTION), so the capsule and the ground are easy to
   see. The real entry was at 2:56 a.m. local. `STARDUST_NIGHT=1` shows the real sky instead: the
@@ -125,7 +156,8 @@ angle of attack, spin and heating. Nothing in the flight reads them back (Checks
   puts it 56° below the horizon, with stars and city lights. The capsule and the forecast map
   are dark in it, which is what the recovery team had. Night suits the first two minutes (the
   glow); day suits the chutes and the landing.
-- The capsule, its arrows, emitters and trail are drawn 2 m up. The editor's terrain sits about
+- The capsule, its arrows, emitters and white trail are drawn 2 m up (the red radar line isn't,
+  it's off by kilometers anyway). The editor's terrain sits about
   1.5 m above our flat ground (1272.6 m) where the nominal lands, so drawn at its true height the
   capsule ends up buried. Across the ellipses the gap runs from about −3 to +6 m, so other landings
   float or sink a little. The height graph reads the sim, not the drawing.
